@@ -128,4 +128,4 @@ Team Code Social.
 
 ## License
 
-Add a license file (for example MIT) so others know how they may use the code.
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
