@@ -10,10 +10,10 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 
 from analyzer.docx_reader import DocxReadError, check_docx_file
 
-from analyzer.resume_extractor import extract_resume_text
+from analyzer.resume_extractor import extract_resume_text, extract_resume_structured, ExtractionResult
 from analyzer.link_extractor import extract_resume_links
 from analyzer.ocr import OCRError
-from analyzer.section_detector import extract_sections
+from analyzer.section_detector import extract_sections, section_evidence_references
 from analyzer.skills_extractor import extract_skills, get_suggestions
 from analyzer.resume_scorer import calculate_resume_score
 from analyzer.suggestions import generate_recommendations
@@ -88,6 +88,12 @@ def analyze():
 
         # Extract text using the centralized format dispatcher.
         resume_text = extract_resume_text(filepath)
+        try:
+            structured = extract_resume_structured(filepath)
+        except Exception:
+            # Preserve legacy string callers if a secondary provenance pass fails.
+            structured = ExtractionResult(1, resume_text, ())
+        section_evidence = section_evidence_references(structured)
 
         if not resume_text.strip():
             msg = f"No readable text found in this {file_type}."
@@ -275,6 +281,7 @@ def analyze():
                 "roadmap": roadmap,
                 "resume_sections": resume_sections,
                 "extracted_links": extracted_links,
+                "section_evidence": section_evidence,
                 "report": report,
             }), 200
 
@@ -302,6 +309,7 @@ def analyze():
             readability_analysis=readability_analysis,
             timeline_analysis=timeline_analysis,
             resume_sections=resume_sections,
+            section_evidence=section_evidence,
             certifications=certifications,
             achievements=achievements,
             job_match=job_match,

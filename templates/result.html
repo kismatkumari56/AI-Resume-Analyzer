@@ -46,6 +46,23 @@
     #}
     {% set score = [[resume_score|int, 0]|max, 100]|min %}
 
+    {% if section_evidence %}
+    <section class="result-card" aria-label="Resume evidence locations">
+      <h2>Where the text came from</h2>
+      <p>Locations refer to extracted text. PDF coordinates and OCR confidence are unknown.</p>
+      {% for section, references in section_evidence.items() if references %}
+      <details><summary>{{ section|replace('_', ' ')|title }} ({{ references|length }} references)</summary>
+        <ul>{% for ref in references %}<li>
+          {{ ref.block_id }} · {{ ref.method }}
+          {% if ref.location.page %} · page {{ ref.location.page }}{% endif %}
+          {% if ref.location.header %} · header {{ ref.location.header }}{% endif %}
+          {% if ref.location.table %} · table {{ ref.location.table }}, row {{ ref.location.row }}, cell {{ ref.location.cell }}{% endif %}
+          {% if ref.location.paragraph %} · paragraph {{ ref.location.paragraph }}{% endif %}
+        </li>{% endfor %}</ul>
+      </details>
+      {% endfor %}
+    </section>
+    {% endif %}
     <section class="result-card score-card">
 
         <h2>Overall Resume Score</h2>

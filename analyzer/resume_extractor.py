@@ -8,11 +8,13 @@ import os
 import re
 import unicodedata
 from typing import Optional, Type
+from dataclasses import dataclass, asdict
+from difflib import SequenceMatcher
 
 from docx import Document
 from pypdf import PdfReader
 
-from analyzer.docx_reader import extract_docx_text as _extract_docx_via_reader
+from analyzer.docx_reader import extract_docx_text as _extract_docx_via_reader, extract_docx_located_lines
 
 _ORIGINAL_DOCUMENT = Document
 
@@ -174,4 +176,118 @@ def extract_resume_text(filepath: str) -> str:
     if extension == ".docx":
         return extract_docx_text(filepath)
 
+    raise UnsupportedFileFormatError("Only PDF and DOCX files are supported.")
+
+
+@dataclass(frozen=True)
+class ExtractionBlock:
+    id: str
+    text: str
+    start: int
+    end: int
+    location: dict
+    method: str
+    # For each normalized character, the corresponding raw-source character offset.
+    source_offsets: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class ExtractionResult:
+    version: int
+    text: str
+    blocks: tuple[ExtractionBlock, ...]
+
+    def as_dict(self):
+        return asdict(self)
+
+
+def _offsets(raw, normalized):
+    """Map normalized characters through NFKC, whitespace folding and deletion."""
+    expanded = []
+    positions = []
+    for index, char in enumerate(raw):
+        replacement = unicodedata.normalize("NFKC", char)
+        for result_char in replacement:
+            expanded.append(result_char)
+            positions.append(index)
+    source = "".join(expanded)
+    mapping = []
+    last = 0
+    for tag, i, j, k, end in SequenceMatcher(None, source, normalized, autojunk=False).get_opcodes():
+        if tag == "equal":
+            mapping.extend(positions[i:j]); last = positions[j - 1] if j > i else last
+        elif tag in ("replace", "insert"):
+            anchor = positions[i] if i < len(positions) else last
+            mapping.extend([anchor] * (end - k)); last = anchor
+    return tuple(mapping)
+
+
+def _compose_blocks(items):
+    blocks, text_parts = [], []
+    offset = 0
+    for key, raw, normalized, location, method in items:
+        if not normalized:
+            continue
+        if text_parts:
+            offset += 1  # newline between blocks
+        text_parts.append(normalized)
+        blocks.append(ExtractionBlock(key, normalized, offset, offset + len(normalized),
+                                      location, method, _offsets(raw, normalized)))
+        offset += len(normalized)
+    return ExtractionResult(1, "\n".join(text_parts) + ("\n" if text_parts else ""), tuple(blocks))
+
+
+def extract_pdf_structured(filepath, reader_class=None, enable_ocr=True,
+                           min_text_chars=MIN_PAGE_TEXT_CHARS):
+    reader = (reader_class or PdfReader)(filepath)
+    items = []
+    try:
+        for page_index, page in enumerate(reader.pages, 1):
+            try:
+                raw = page.extract_text() or ""
+            except Exception:
+                raw = ""
+            cleaned = _normalize_pdf_text(raw)
+            if cleaned:
+                items.append((f"pdf-p{page_index}-native", raw, cleaned,
+                              {"page": page_index, "coordinates": None}, "native"))
+            if len(cleaned) >= min_text_chars or not enable_ocr:
+                continue
+            try:
+                images = extract_images_from_page(page)
+                ocr_raw = extract_ocr_from_images(images) if images else ""
+            except OCRError:
+                raise
+            except Exception:
+                ocr_raw = ""
+            ocr_clean = _normalize_pdf_text(ocr_raw)
+            if ocr_clean:
+                items.append((f"pdf-p{page_index}-ocr", ocr_raw, ocr_clean,
+                              {"page": page_index, "coordinates": None, "confidence": None}, "ocr"))
+    finally:
+        if hasattr(reader, "close"):
+            try: reader.close()
+            except Exception: pass
+        stream = getattr(reader, "stream", None)
+        if stream and hasattr(stream, "close"):
+            try: stream.close()
+            except Exception: pass
+    return _compose_blocks(items)
+
+
+def extract_docx_structured(filepath):
+    items = []
+    for index, (raw, location) in enumerate(extract_docx_located_lines(filepath), 1):
+        cleaned = raw.strip()
+        if cleaned:
+            items.append((f"docx-b{index}", raw, cleaned, location, "native"))
+    return _compose_blocks(items)
+
+
+def extract_resume_structured(filepath):
+    extension = os.path.splitext(filepath)[1].lower()
+    if extension == ".pdf":
+        return extract_pdf_structured(filepath)
+    if extension == ".docx":
+        return extract_docx_structured(filepath)
     raise UnsupportedFileFormatError("Only PDF and DOCX files are supported.")
