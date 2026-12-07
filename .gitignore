@@ -1,5 +1,16 @@
+ fix/user-friendly-error-handling
 ﻿.venv/
 __pycache__/
 *.py[cod]
 *$py.class
 .env
+
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.DS_Store
+*.env
+venv/
+.venv/
+
