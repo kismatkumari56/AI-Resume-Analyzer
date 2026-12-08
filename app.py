@@ -11,6 +11,7 @@ from flask import Flask, jsonify, redirect, render_template, request, send_file,
 from analyzer.docx_reader import DocxReadError, check_docx_file
 
 from analyzer.resume_extractor import extract_resume_text
+from analyzer.link_extractor import extract_resume_links
 from analyzer.ocr import OCRError
 from analyzer.section_detector import extract_sections
 from analyzer.skills_extractor import extract_skills, get_suggestions
@@ -98,6 +99,13 @@ def analyze():
                 legacy_200_for_html=True,
             )
 
+        # Extract embedded hyperlinks/contact URIs without mutating resume_text
+        extracted_links = extract_resume_links(
+            filepath,
+            resume_text=resume_text,
+            fail_silently=True,
+        )
+
         # Detect and organize sections
         resume_sections = extract_sections(resume_text)
 
@@ -118,7 +126,7 @@ def analyze():
         suggestions = get_suggestions(found_skills)
 
         # Calculate Resume Score
-        score_data = calculate_resume_score(resume_text)
+        score_data = calculate_resume_score(resume_text, extracted_links=extracted_links)
 
         resume_score = score_data["score"]
         score_breakdown = score_data["breakdown"]
@@ -128,7 +136,7 @@ def analyze():
         improvement_areas = score_data.get("improvement_areas", [])
 
         # Section-wise improvement recommendations
-        recommendations = generate_recommendations(resume_text)
+        recommendations = generate_recommendations(resume_text, extracted_links=extracted_links)
         # Keyword analysis (optional job description from the form or JSON payload)
         if request.is_json and request.json:
             job_description = request.json.get("job_description", "")
@@ -142,7 +150,7 @@ def analyze():
             resume_sections=resume_sections
         )
         # ATS Compatibility Analysis
-        ats_result = analyze_ats(resume_text, found_skills)
+        ats_result = analyze_ats(resume_text, found_skills, extracted_links=extracted_links)
 
         # Section Quality Analysis (Issue #51)
         section_quality = analyze_section_quality(
@@ -266,6 +274,7 @@ def analyze():
                 "skill_gap": skill_gap,
                 "roadmap": roadmap,
                 "resume_sections": resume_sections,
+                "extracted_links": extracted_links,
                 "report": report,
             }), 200
 
@@ -301,6 +310,7 @@ def analyze():
             supported_roles=get_supported_roles(),
             selected_role=target_role,
             roadmap=roadmap,
+            extracted_links=extracted_links,
             report_json=json.dumps(report)
         )
 

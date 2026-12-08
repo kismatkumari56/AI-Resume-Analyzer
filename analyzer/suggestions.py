@@ -93,19 +93,40 @@ def _weak_lines(section_text):
     return items[:3]
 
 
-def _contact_tips(text):
+def _contact_tips(text, extracted_links=None):
     tips = []
 
-    if not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text):
+    has_email = bool(re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text))
+    has_phone = bool(re.search(r"\d[\d\s()-]{8,}\d", text))
+    has_profile = "linkedin.com" in text.lower() or "github.com" in text.lower()
+
+    if extracted_links:
+        has_email = has_email or bool(extracted_links.get("emails"))
+        has_phone = has_phone or bool(extracted_links.get("phone_numbers"))
+        has_profile = has_profile or bool(
+            extracted_links.get("linkedin_urls") or extracted_links.get("github_urls")
+        )
+
+    if not has_email:
         tips.append(_item("No email address found. Recruiters need a way "
                           "to contact you.", "Email: [your.name@example.com]"))
 
-    if not re.search(r"\d[\d\s()-]{8,}\d", text):
+    if not has_phone:
         tips.append(_item("No phone number found.", "Phone: [your number]"))
 
-    if "linkedin.com" not in text.lower() and "github.com" not in text.lower():
+    if not has_profile:
         tips.append(_item("Add a LinkedIn or GitHub link so recruiters can "
                           "see your work.", "GitHub: github.com/[your-username]"))
+
+    if extracted_links and any(
+        link.get("category") in ("email", "phone", "linkedin", "github")
+        for link in extracted_links.get("embedded_only_links", [])
+    ):
+        tips.append(_item(
+            "Some contact or profile links are embedded behind anchor text without "
+            "visible URLs. Add plain-text links so all ATS parsers can read them.",
+            "LinkedIn: linkedin.com/in/[your-username]",
+        ))
 
     return tips
 
@@ -161,7 +182,7 @@ CHECKS = {
 }
 
 
-def generate_recommendations(text):
+def generate_recommendations(text, extracted_links=None):
     """Return a list like [{"section": "Skills", "tips": [{tip, example}]}].
 
     Sections with nothing to improve are left out.
@@ -169,7 +190,7 @@ def generate_recommendations(text):
     """
     text = text or ""
     sections = _split_sections(text)
-    blocks = [("Contact", _contact_tips(text))]
+    blocks = [("Contact", _contact_tips(text, extracted_links=extracted_links))]
 
     for key, check in CHECKS.items():
         if key in sections:

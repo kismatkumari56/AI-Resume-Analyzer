@@ -41,11 +41,15 @@ SCORING_FORMULA_SUMMARY: str = (
 )
 
 
-def calculate_resume_score(text: Optional[str]) -> Dict[str, Any]:
+def calculate_resume_score(
+    text: Optional[str],
+    extracted_links: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Calculate an explainable resume score with multi-category breakdown.
 
     Args:
         text: Plain text extracted from candidate's resume.
+        extracted_links: Optional structured link summary from link_extractor.
 
     Returns:
         Structured dictionary containing:
@@ -70,27 +74,54 @@ def calculate_resume_score(text: Optional[str]) -> Dict[str, Any]:
 
     # 1. Contact Information (10 Marks)
     contact_score = 0
-    email = re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', text)
-    phone = re.search(r'(?<!\w)(?:\+?\d[\d\s()-]{8,}\d)(?!\w)', text)
+    email_match = re.search(r'[\w.+-]+@[\w-]+\.[\w.-]+', text)
+    phone_match = re.search(r'(?<!\w)(?:\+?\d[\d\s()-]{8,}\d)(?!\w)', text)
 
-    if email:
+    email_value: Optional[str] = email_match.group(0) if email_match else None
+    email_from_link = False
+    if not email_value and extracted_links:
+        link_emails = extracted_links.get("emails") or []
+        if link_emails:
+            email_value = link_emails[0]
+            email_from_link = True
+
+    phone_value: Optional[str] = phone_match.group(0) if phone_match else None
+    phone_from_link = False
+    if not phone_value and extracted_links:
+        link_phones = extracted_links.get("phone_numbers") or []
+        if link_phones:
+            phone_value = link_phones[0]
+            phone_from_link = True
+
+    if email_value:
         contact_score += 5
-    if phone:
+    if phone_value:
         contact_score += 5
 
     breakdown["Contact Information"] = contact_score
     score += contact_score
 
-    if email and phone:
-        contact_explanation = f"Found email address ({email.group(0)}) and phone number ({phone.group(0)}), earning full credit (+10/10)."
+    email_desc = (
+        f"embedded email link ({email_value})"
+        if email_from_link
+        else f"email address ({email_value})"
+    )
+    phone_desc = (
+        f"embedded phone link ({phone_value})"
+        if phone_from_link
+        else f"phone number ({phone_value})"
+    )
+
+    if email_value and phone_value:
+        contact_explanation = f"Found {email_desc} and {phone_desc}, earning full credit (+10/10)."
         contact_improvement = None
         contact_status = "full"
-    elif email:
-        contact_explanation = f"Found email address ({email.group(0)}) (+5/10), but no phone number was detected (0/5)."
+    elif email_value:
+        contact_explanation = f"Found {email_desc} (+5/10), but no phone number was detected (0/5)."
         contact_improvement = "Add a telephone number with country/area code in the header."
         contact_status = "partial"
-    elif phone:
-        contact_explanation = f"Found phone number ({phone.group(0)}) (+5/10), but no email address was detected (0/5)."
+    elif phone_value:
+        contact_explanation = f"Found {phone_desc} (+5/10), but no email address was detected (0/5)."
         contact_improvement = "Add a professional email address in the header."
         contact_status = "partial"
     else:
