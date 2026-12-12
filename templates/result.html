@@ -358,6 +358,93 @@
     </section>
 
 
+    <!-- ATS Structural Compliance Auditor -->
+    {% if ats_audit %}
+    <section class="result-card">
+        <h2>ATS Structural Compliance Audit</h2>
+
+        <p class="ats-note">
+            Deep structural audit of layout flow, table/text-box usage, font encoding, and section heading standardness for legacy ATS parsers (Workday, Taleo, Greenhouse).
+        </p>
+
+        <p class="ats-rating">
+            <strong>{{ ats_audit.overall_score }}% Compatible</strong>
+            &middot; {{ ats_audit.compliance_rating }}
+            &middot; Format: {{ ats_audit.file_format }}
+            &middot; Layout: {{ ats_audit.layout_type }}
+        </p>
+
+        {% for category, item in ats_audit.breakdown.items() %}
+        <div class="score-row">
+            <div class="score-label">
+                <span>{{ category }}</span>
+                <strong>{{ item.score }} / {{ item.max }} ({{ item.percentage }}%)</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ item.percentage }}"></div>
+            </div>
+        </div>
+        {% endfor %}
+
+        <h3 class="ats-subheading">Structural Telemetry</h3>
+        <div class="skill-list">
+            <span class="skill-tag">Pages: {{ ats_audit.layout_metrics.page_count }}</span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.multi_column_pages %}missing{% endif %}">
+                Multi-Column Pages: {{ ats_audit.layout_metrics.multi_column_pages|length }}
+            </span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.table_count > 0 %}missing{% endif %}">
+                Tables Detected: {{ ats_audit.layout_metrics.table_count }}
+            </span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.text_box_count > 0 %}missing{% endif %}">
+                Text Boxes: {{ ats_audit.layout_metrics.text_box_count }}
+            </span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.image_count > 0 %}missing{% endif %}">
+                Embedded Images: {{ ats_audit.layout_metrics.image_count }}
+            </span>
+        </div>
+
+        {% if ats_audit.problematic_elements %}
+        <h3 class="ats-subheading">Problematic Elements Highlighted</h3>
+        {% for item in ats_audit.problematic_elements %}
+            <div class="suggestion" style="border-left-color: {% if item.severity == 'high' %}#d94545{% else %}#eab308{% endif %};">
+                <strong>[{{ item.severity|upper }}] {{ item.element }}</strong>
+                <small style="color: #777;">({{ item.location }})</small><br>
+                {{ item.detail }}
+                {% if item.recommendation %}
+                    <div style="margin-top: 4px; font-size: 12px; color: #7054d9;">
+                        <strong>Fix:</strong> {{ item.recommendation }}
+                    </div>
+                {% endif %}
+            </div>
+        {% endfor %}
+        {% else %}
+        <div class="suggestion" style="margin-top: 16px;">
+            ✦ No structural blockers detected. Document layout, fonts, and headers are clean for automated ATS ingestion.
+        </div>
+        {% endif %}
+
+        {% if ats_audit.fonts_detected.standard or ats_audit.fonts_detected.non_standard %}
+        <h3 class="ats-subheading">Font Audit</h3>
+        <div class="skill-list">
+            {% for f in ats_audit.fonts_detected.standard %}
+                <span class="skill-tag">✓ {{ f }}</span>
+            {% endfor %}
+            {% for f in ats_audit.fonts_detected.non_standard %}
+                <span class="skill-tag missing">✗ {{ f }} (Non-Standard)</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <h3 class="ats-subheading">Ingestion Recommendations</h3>
+        {% for tip in ats_audit.recommendations %}
+            <div class="suggestion">
+                ✦ {{ tip }}
+            </div>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+
     <!-- Job Description Matching -->
     {% if job_match and job_match.has_job_description %}
     <section class="result-card">
