@@ -26,6 +26,15 @@
     </div>
 
     <span class="tag">✦ AI RESUME ANALYZER</span>
+    {% if multilingual_analysis and multilingual_analysis.language %}
+    <span class="tag" style="margin-left: 8px; background: #eefbf4; color: #1b8748; border: 1px solid #c6f0d6;">
+        🌐 Language: {{ multilingual_analysis.language.name }}
+        {% if multilingual_analysis.language.native_name != multilingual_analysis.language.name %}
+            ({{ multilingual_analysis.language.native_name }})
+        {% endif %}
+        &middot; {{ (multilingual_analysis.language.confidence * 100)|round|int }}%
+    </span>
+    {% endif %}
 
     <h1>Your Resume Analysis</h1>
 
@@ -123,6 +132,42 @@
             {% endfor %}
 
         </div>
+
+        {% if multilingual_analysis and (multilingual_analysis.translated_skill_previews or multilingual_analysis.header_mappings or multilingual_analysis.language.is_multilingual) %}
+        <div style="margin-top: 20px; border-top: 1px dashed #e4dcff; padding-top: 14px;">
+            <h3 class="ats-subheading" style="margin-top: 0;">Multilingual Normalization &amp; Translated Previews</h3>
+            <p class="ats-note">
+                Detected Language: <strong>{{ multilingual_analysis.language.name }}</strong>
+                &middot; Method: {{ multilingual_analysis.language.detection_method }}
+                {% if multilingual_analysis.fallback_used %}
+                    (cross-lingual lexicon active; optional translation/embedding fallback ready)
+                {% endif %}
+            </p>
+
+            {% if multilingual_analysis.translated_skill_previews %}
+            <p style="font-size: 13px; font-weight: 600; color: #7054d9; margin: 10px 0 6px;">Translated Skill Previews</p>
+            <div class="skill-list">
+                {% for preview in multilingual_analysis.translated_skill_previews %}
+                    <span class="skill-tag semantic">
+                        "{{ preview.original_term }}" &rarr; {{ preview.canonical_skill }}
+                        <small>({{ preview.source_language }})</small>
+                    </span>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if multilingual_analysis.header_mappings %}
+            <p style="font-size: 13px; font-weight: 600; color: #7054d9; margin: 12px 0 6px;">Normalized Section Headers</p>
+            <div class="skill-list">
+                {% for hm in multilingual_analysis.header_mappings %}
+                    <span class="skill-tag">
+                        "{{ hm.original_header }}" &rarr; {{ hm.canonical_title }}
+                    </span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
 
     </section>
 

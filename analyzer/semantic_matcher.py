@@ -17,6 +17,11 @@ _MODEL = None
 _MODEL_LOAD_ATTEMPTED = False
 _MODEL_LOAD_ERROR: Optional[str] = None
 
+# Singleton cache for optional multilingual embedding model
+_MULTILINGUAL_MODEL = None
+_MULTILINGUAL_LOAD_ATTEMPTED = False
+_MULTILINGUAL_LOAD_ERROR: Optional[str] = None
+
 # Default similarity threshold for identifying semantically related terms
 DEFAULT_SEMANTIC_THRESHOLD = 0.60
 
@@ -90,6 +95,55 @@ def reset_embedding_model() -> None:
     _MODEL = None
     _MODEL_LOAD_ATTEMPTED = False
     _MODEL_LOAD_ERROR = None
+
+
+def get_multilingual_embedding_model(model_name: str = "paraphrase-multilingual-MiniLM-L12-v2"):
+    """Load cached multilingual SentenceTransformer model if locally available.
+
+    Falls back gracefully to None if SentenceTransformer or local model files
+    are absent, avoiding network blocking when optional dependencies are unavailable.
+    """
+    global _MULTILINGUAL_MODEL, _MULTILINGUAL_LOAD_ATTEMPTED, _MULTILINGUAL_LOAD_ERROR
+
+    if _MULTILINGUAL_MODEL is not None:
+        return _MULTILINGUAL_MODEL
+
+    if _MULTILINGUAL_LOAD_ATTEMPTED and _MULTILINGUAL_LOAD_ERROR is not None:
+        return None
+
+    _MULTILINGUAL_LOAD_ATTEMPTED = True
+
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        _MULTILINGUAL_MODEL = SentenceTransformer(model_name, local_files_only=True)
+        _MULTILINGUAL_LOAD_ERROR = None
+        return _MULTILINGUAL_MODEL
+    except Exception as exc:
+        _MULTILINGUAL_LOAD_ERROR = str(exc)
+        logger.info(
+            "Multilingual embedding model '%s' not available locally (%s). "
+            "Falling back to cross-lingual lexicon and standard extraction.",
+            model_name,
+            exc,
+        )
+        return None
+
+
+def set_multilingual_embedding_model(model) -> None:
+    """Explicitly set or mock the multilingual embedding model (useful for unit testing)."""
+    global _MULTILINGUAL_MODEL, _MULTILINGUAL_LOAD_ATTEMPTED, _MULTILINGUAL_LOAD_ERROR
+    _MULTILINGUAL_MODEL = model
+    _MULTILINGUAL_LOAD_ATTEMPTED = True
+    _MULTILINGUAL_LOAD_ERROR = None
+
+
+def reset_multilingual_embedding_model() -> None:
+    """Reset the singleton multilingual embedding model state."""
+    global _MULTILINGUAL_MODEL, _MULTILINGUAL_LOAD_ATTEMPTED, _MULTILINGUAL_LOAD_ERROR
+    _MULTILINGUAL_MODEL = None
+    _MULTILINGUAL_LOAD_ATTEMPTED = False
+    _MULTILINGUAL_LOAD_ERROR = None
 
 
 def compute_cosine_similarity(vec1: np.ndarray, vec2: np.ndarray) -> float:
@@ -305,6 +359,7 @@ def calculate_semantic_job_match(
     resume_skills: Optional[List[str]] = None,
     missing_skills: Optional[List[str]] = None,
     model=None,
+    prefer_multilingual: bool = False,
 ) -> Dict:
     """Perform comprehensive semantic matching between resume and job description.
 
@@ -333,7 +388,11 @@ def calculate_semantic_job_match(
             "error_message": None,
         }
 
-    active_model = model or get_embedding_model()
+    active_model = model
+    if active_model is None and prefer_multilingual:
+        active_model = get_multilingual_embedding_model()
+    if active_model is None:
+        active_model = get_embedding_model()
     if active_model is None:
         global _MODEL_LOAD_ERROR
         return {

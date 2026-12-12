@@ -19,6 +19,7 @@ from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
 from analyzer.job_matcher import match_resume_to_job
 from analyzer.report_generator import build_report
+from analyzer.multilingual import normalize_multilingual_resume
 
 
 app = Flask(__name__)
@@ -88,38 +89,49 @@ def analyze():
                 return "No readable text found in this PDF."
             return "No readable text found in this DOCX."
 
-        # Detect and organize sections
+        # Multilingual Language Detection & Normalization (Issue #83)
+        multilingual_analysis = normalize_multilingual_resume(resume_text)
+        is_multilingual = multilingual_analysis["language"]["is_multilingual"]
+        analysis_text = (
+            multilingual_analysis["normalized_text"]
+            if is_multilingual
+            else resume_text
+        )
+
+        # Detect and organize sections (supports English & cross-lingual headings)
         resume_sections = extract_sections(resume_text)
 
-        # Detect Skills
-        found_skills = extract_skills(resume_text)
+        # Detect Skills (merge English extraction + cross-lingual / semantic skill matches)
+        base_skills = extract_skills(resume_text)
+        found_skills = list(dict.fromkeys(base_skills + multilingual_analysis["skills"]))
 
         # Generate Suggestions
         suggestions = get_suggestions(found_skills)
 
         # Calculate Resume Score
-        score_data = calculate_resume_score(resume_text)
+        score_data = calculate_resume_score(analysis_text)
 
         resume_score = score_data["score"]
         score_breakdown = score_data["breakdown"]
 
         # Section-wise improvement recommendations
-        recommendations = generate_recommendations(resume_text)
+        recommendations = generate_recommendations(analysis_text)
         # Keyword analysis (optional job description from the form)
         job_description = request.form.get("job_description", "")
         job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
 
-        keyword_analysis = analyze_keywords(resume_text, job_description)
+        keyword_analysis = analyze_keywords(analysis_text, job_description)
         # ATS Compatibility Analysis
-        ats_result = analyze_ats(resume_text, found_skills)
+        ats_result = analyze_ats(analysis_text, found_skills)
 
         # Job Description Matching
         job_description = request.form.get("job_description", "")
         job_match = match_resume_to_job(
             found_skills,
             job_description,
-            resume_text=resume_text,
-            resume_sections=resume_sections
+            resume_text=analysis_text,
+            resume_sections=resume_sections,
+            is_multilingual=is_multilingual,
         )
 
         # Results for the PDF report (sent back by the Download button)
@@ -128,10 +140,12 @@ def analyze():
             "breakdown": score_breakdown,
             "skills": found_skills,
             "suggestions": suggestions,
+            "multilingual": multilingual_analysis,
             "job_match": job_match,
         }
 
         print("\n========== RESUME ANALYSIS ==========")
+        print("DETECTED LANGUAGE:", multilingual_analysis["language"]["name"])
         print("DETECTED SKILLS:", found_skills)
         print("RESUME SCORE:", resume_score)
         print("SCORE BREAKDOWN:", score_breakdown)
@@ -153,6 +167,7 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            multilingual_analysis=multilingual_analysis,
             resume_sections=resume_sections,
             job_match=job_match,
             report_json=json.dumps(report)

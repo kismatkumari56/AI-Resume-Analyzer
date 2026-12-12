@@ -115,6 +115,7 @@ def match_resume_to_job(
     job_description: Optional[str],
     resume_text: Optional[str] = None,
     resume_sections: Optional[Dict[str, str]] = None,
+    is_multilingual: bool = False,
 ) -> Dict:
     """Compare extracted resume skills and content with job description requirements.
 
@@ -210,12 +211,16 @@ def match_resume_to_job(
     }
 
     try:
+        semantic_kwargs = {}
+        if is_multilingual:
+            semantic_kwargs["prefer_multilingual"] = True
         semantic_result = calculate_semantic_job_match(
             resume_text=resume_text,
             job_description=job_description,
             resume_sections=resume_sections,
             resume_skills=list(resume_skills_canonical),
             missing_skills=initial_missing,
+            **semantic_kwargs,
         )
     except Exception as exc:
         logger.warning("Error running semantic matching: %s", exc)
