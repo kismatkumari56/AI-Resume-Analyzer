@@ -19,6 +19,7 @@ from analyzer.resume_scorer import calculate_resume_score
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
 from analyzer.report_generator import (
     build_comparison_report,
@@ -193,6 +194,13 @@ def analyze():
             projects_text=resume_sections.get("projects", ""),
         )
 
+        # ATS Structural Compliance Audit (Issue #82)
+        ats_audit = audit_ats_compliance(
+            filepath=filepath,
+            resume_text=resume_text,
+            resume_sections=resume_sections,
+        )
+
         # Job Description Matching
         job_match = match_resume_to_job(
             found_skills,
@@ -239,6 +247,7 @@ def analyze():
             "breakdown": score_breakdown,
             "skills": found_skills,
             "suggestions": suggestions,
+            "ats_audit": ats_audit,
             "section_quality": section_quality,
             "project_analysis": project_analysis,
             "action_verbs": action_verb_analysis,
@@ -257,6 +266,7 @@ def analyze():
 
         print("\n========== RESUME ANALYSIS ==========")
         print("DETECTED SKILLS:", found_skills)
+        print("ATS AUDIT SCORE:", ats_audit.get("overall_score"), ats_audit.get("layout_type"))
         print("SECTION QUALITY:", section_quality.get("summary", {}).get("overall_quality"))
         print("PROJECTS STATUS:", project_analysis.get("overall_status"))
         print("ACTION VERBS COUNT:", action_verb_analysis.get("total_action_verbs"))
@@ -326,6 +336,7 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            ats_audit=ats_audit,
             section_quality=section_quality,
             project_analysis=project_analysis,
             action_verb_analysis=action_verb_analysis,
