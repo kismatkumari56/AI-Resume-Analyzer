@@ -259,6 +259,15 @@ def _analyze_projects(text: str) -> Dict[str, Any]:
     if has_bullets:
         score += 15
 
+    from analyzer.impact_analyzer import analyze_quantifiable_impact
+    impact = analyze_quantifiable_impact(projects_text=clean)["projects"]
+    if impact["total_bullets"] > 0 and impact["quantified_bullets"] == 0:
+        if impact["tier_counts"]["Passive / Duty-Based"] == impact["total_bullets"]:
+            gaps.append("Project bullets are passive and lack quantifiable impact metrics (e.g., %, latency, scale).")
+        suggestions.append("Quantify project outcomes using the Google XYZ formula (e.g., 'Reduced latency by 40%').")
+    elif impact["quantified_bullets"] > 0:
+        strengths.append(f"Quantifiable metrics detected in {impact['quantified_bullets']}/{impact['total_bullets']} project bullets.")
+
     score = min(100, max(0, score))
     status = "Complete" if score >= 70 and not gaps else ("Good - Minor Gaps" if score >= 50 else "Needs Detail")
 
@@ -269,6 +278,8 @@ def _analyze_projects(text: str) -> Dict[str, Any]:
         "status": status,
         "quality_score": score,
         "word_count": word_count,
+        "impact_density_ratio": impact["impact_density_ratio"],
+        "impact_score": impact["impact_score"],
         "strengths": strengths,
         "gaps": gaps,
         "suggestions": suggestions,
@@ -334,6 +345,20 @@ def _analyze_experience(text: str) -> Dict[str, Any]:
         gaps.append("Experience description is very brief.")
         suggestions.append("Add bullet points explaining your key accomplishments, technologies used, and business impact.")
 
+    from analyzer.impact_analyzer import analyze_quantifiable_impact
+    impact = analyze_quantifiable_impact(experience_text=clean)["experience"]
+    if impact["total_bullets"] > 0:
+        if impact["quantified_bullets"] == 0:
+            if impact["tier_counts"]["Passive / Duty-Based"] == impact["total_bullets"]:
+                gaps.append("Work experience bullets are passive duties and lack quantifiable metrics.")
+                score = max(0, score - 15)
+            suggestions.append("Add measurable metrics (e.g., '% improvement', '$ savings', 'requests/sec') using the Google XYZ formula.")
+        else:
+            strengths.append(
+                f"Quantifiable impact verified ({impact['quantified_bullets']}/{impact['total_bullets']} bullets, "
+                f"{impact['impact_density_ratio']}% density)."
+            )
+
     score = min(100, max(0, score))
     status = "Complete" if score >= 70 and not gaps else ("Good - Minor Gaps" if score >= 50 else "Needs Detail")
 
@@ -344,6 +369,8 @@ def _analyze_experience(text: str) -> Dict[str, Any]:
         "status": status,
         "quality_score": score,
         "word_count": word_count,
+        "impact_density_ratio": impact["impact_density_ratio"],
+        "impact_score": impact["impact_score"],
         "strengths": strengths,
         "gaps": gaps,
         "suggestions": suggestions,

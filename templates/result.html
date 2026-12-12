@@ -209,6 +209,28 @@
 
 
 
+    {% if impact_analysis and impact_analysis.total_bullets > 0 %}
+    <!-- Quantifiable Impact & Achievement Metrics (Issue #108) -->
+    <section class="result-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 18px;">Quantifiable Impact &amp; XYZ Analysis</h2>
+            <span class="tag">{{ impact_analysis.overall_impact_score }}/100 &middot; {{ impact_analysis.impact_density_ratio }}% Density</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; font-size: 14px;">
+            <span class="skill-tag">Strong XYZ/STAR: {{ impact_analysis.tier_counts['Strong XYZ / STAR'] }}</span>
+            <span class="skill-tag">Partial: {{ impact_analysis.tier_counts['Partial / Semi-Quantified'] }}</span>
+            <span class="skill-tag">Passive: {{ impact_analysis.tier_counts['Passive / Duty-Based'] }}</span>
+        </div>
+        {% if impact_analysis.rewrite_suggestions %}
+        <ul style="margin: 8px 0 0 18px; font-size: 13px;">
+            {% for tip in impact_analysis.rewrite_suggestions %}
+            <li>{{ tip }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
+
     <!-- Detected Skills -->
     <section class="result-card">
 

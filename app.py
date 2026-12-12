@@ -26,6 +26,7 @@ from analyzer.project_checker import check_project_descriptions
 from analyzer.action_verb_analyzer import analyze_action_verbs
 from analyzer.readability_analyzer import analyze_readability
 from analyzer.timeline_checker import check_timeline_consistency
+from analyzer.impact_analyzer import analyze_quantifiable_impact
 from analyzer.credentials_detector import detect_certifications, detect_achievements
 from analyzer.validator import (
     ALLOWED_EXTENSIONS,
@@ -180,6 +181,11 @@ def analyze():
             resume_text,
             resume_sections=resume_sections
         )
+        # Quantifiable Impact & Achievement Metrics Analysis (Issue #108)
+        impact_analysis = analyze_quantifiable_impact(
+            experience_text=resume_sections.get("experience", ""),
+            projects_text=resume_sections.get("projects", ""),
+        )
 
         # Job Description Matching
         job_match = match_resume_to_job(
@@ -224,6 +230,7 @@ def analyze():
             "action_verbs": action_verb_analysis,
             "readability": readability_analysis,
             "timeline": timeline_analysis,
+            "impact_analysis": impact_analysis,
             "certifications": certifications,
             "achievements": achievements,
             "recommendations": recommendations,
@@ -274,6 +281,8 @@ def analyze():
                 "action_verbs": action_verb_analysis,
                 "readability": readability_analysis,
                 "timeline": timeline_analysis,
+                "impact_analysis": impact_analysis,
+            "impact_analysis": impact_analysis,
                 "certifications": certifications,
                 "achievements": achievements,
                 "duplicate_analysis": duplicate_analysis,
@@ -308,6 +317,7 @@ def analyze():
             action_verb_analysis=action_verb_analysis,
             readability_analysis=readability_analysis,
             timeline_analysis=timeline_analysis,
+            impact_analysis=impact_analysis,
             resume_sections=resume_sections,
             section_evidence=section_evidence,
             certifications=certifications,
