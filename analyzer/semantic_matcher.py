@@ -7,12 +7,40 @@ and handle embedding model errors gracefully.
 
 import logging
 import os
-from typing import Dict, List, Optional, Tuple
-import numpy as np
+from typing import Dict, List, Optional, Set, Tuple
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+from analyzer.nlp.base import BaseNLPModel
 
 logger = logging.getLogger(__name__)
 
-# Singleton cache for the embedding model
+# Domain skill clusters for semantic relation priors (especially when deep models are unavailable)
+RELATED_SKILL_CLUSTERS: List[Set[str]] = [
+    {"machine learning", "deep learning", "artificial intelligence", "nlp", "computer vision", "tensorflow", "pytorch", "scikit-learn"},
+    {"sql", "postgresql", "mysql", "sqlite", "oracle", "database"},
+    {"docker", "kubernetes", "containerization"},
+    {"aws", "gcp", "azure", "cloud"},
+    {"react", "next.js", "vue", "angular", "frontend"},
+    {"node.js", "express", "backend", "fastapi", "flask", "django", "spring boot"},
+    {"html", "css", "tailwind css", "bootstrap"},
+    {"ci/cd", "jenkins", "gitlab", "github actions"},
+    {"git", "github", "gitlab"},
+]
+
+
+def _domain_semantic_prior(skill1: str, skill2: str) -> float:
+    """Return prior similarity between two skills based on recognized domain clusters."""
+    s1 = skill1.strip().lower()
+    s2 = skill2.strip().lower()
+    if s1 == s2:
+        return 1.0
+    for cluster in RELATED_SKILL_CLUSTERS:
+        if s1 in cluster and s2 in cluster:
+            return 0.85
+    return 0.0
 _MODEL = None
 _MODEL_LOAD_ATTEMPTED = False
 _MODEL_LOAD_ERROR: Optional[str] = None
@@ -31,17 +59,17 @@ RELEVANT_SECTIONS = [
 
 
 def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
-    """Load and cache the sentence embedding model.
+    """Load and cache the sentence embedding model or active pluggable NLP model.
 
-    Tries to load cached local files first, then falls back to default download.
-    If the model cannot be loaded (missing package, offline without cache, etc.),
+    Tries to load through the pluggable NLP architecture. If the model
+    cannot be loaded (missing package, offline without cache, etc.),
     handles the error gracefully and returns None without raising an exception.
 
     Args:
         model_name: HuggingFace model identifier for SentenceTransformer.
 
     Returns:
-        SentenceTransformer instance or None if loading fails.
+        BaseNLPModel / SentenceTransformer instance or None if loading fails.
     """
     global _MODEL, _MODEL_LOAD_ATTEMPTED, _MODEL_LOAD_ERROR
 
@@ -54,16 +82,14 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
     _MODEL_LOAD_ATTEMPTED = True
 
     try:
-        from sentence_transformers import SentenceTransformer
-
-        # Attempt to load from local cache first to avoid unnecessary network calls
-        try:
-            _MODEL = SentenceTransformer(model_name, local_files_only=True)
-        except Exception:
-            _MODEL = SentenceTransformer(model_name)
-
-        _MODEL_LOAD_ERROR = None
-        return _MODEL
+        from analyzer.nlp.registry import get_nlp_model
+        nlp_model = get_nlp_model()
+        if nlp_model and nlp_model.is_available():
+            _MODEL = nlp_model
+            _MODEL_LOAD_ERROR = None
+            return _MODEL
+        _MODEL_LOAD_ERROR = "NLP model unavailable"
+        return None
 
     except Exception as exc:
         _MODEL_LOAD_ERROR = str(exc)
@@ -82,6 +108,13 @@ def set_embedding_model(model) -> None:
     _MODEL = model
     _MODEL_LOAD_ATTEMPTED = True
     _MODEL_LOAD_ERROR = None
+    try:
+        from analyzer.nlp.base import BaseNLPModel
+        from analyzer.nlp.registry import set_active_nlp_model
+        if isinstance(model, BaseNLPModel):
+            set_active_nlp_model(model)
+    except Exception:
+        pass
 
 
 def reset_embedding_model() -> None:
@@ -90,9 +123,14 @@ def reset_embedding_model() -> None:
     _MODEL = None
     _MODEL_LOAD_ATTEMPTED = False
     _MODEL_LOAD_ERROR = None
+    try:
+        from analyzer.nlp.registry import reset_active_nlp_model
+        reset_active_nlp_model()
+    except Exception:
+        pass
 
 
-def compute_cosine_similarity(vec1: np.ndarray, vec2: np.ndarray) -> float:
+def compute_cosine_similarity(vec1, vec2) -> float:
     """Compute cosine similarity between two 1D embedding vectors.
 
     Args:
@@ -105,18 +143,29 @@ def compute_cosine_similarity(vec1: np.ndarray, vec2: np.ndarray) -> float:
     if vec1 is None or vec2 is None:
         return 0.0
 
-    v1 = np.asarray(vec1, dtype=np.float32).flatten()
-    v2 = np.asarray(vec2, dtype=np.float32).flatten()
+    if np is not None:
+        v1 = np.asarray(vec1, dtype=np.float32).flatten()
+        v2 = np.asarray(vec2, dtype=np.float32).flatten()
 
-    norm1 = np.linalg.norm(v1)
-    norm2 = np.linalg.norm(v2)
+        norm1 = np.linalg.norm(v1)
+        norm2 = np.linalg.norm(v2)
 
-    if norm1 == 0.0 or norm2 == 0.0:
+        if norm1 == 0.0 or norm2 == 0.0:
+            return 0.0
+
+        similarity = float(np.dot(v1, v2) / (norm1 * norm2))
+        return max(0.0, min(1.0, similarity))
+
+    import math
+    try:
+        dot = sum(float(a) * float(b) for a, b in zip(vec1, vec2))
+        norm1 = math.sqrt(sum(float(a) * float(a) for a in vec1))
+        norm2 = math.sqrt(sum(float(b) * float(b) for b in vec2))
+        if norm1 == 0.0 or norm2 == 0.0:
+            return 0.0
+        return max(0.0, min(1.0, dot / (norm1 * norm2)))
+    except Exception:
         return 0.0
-
-    similarity = float(np.dot(v1, v2) / (norm1 * norm2))
-    # Clamp to [0.0, 1.0] for normalized display
-    return max(0.0, min(1.0, similarity))
 
 
 def generate_embedding(text: Optional[str], model=None) -> Optional[np.ndarray]:
@@ -124,7 +173,7 @@ def generate_embedding(text: Optional[str], model=None) -> Optional[np.ndarray]:
 
     Args:
         text: Input string.
-        model: Optional SentenceTransformer instance. If None, uses cached model.
+        model: Optional SentenceTransformer or BaseNLPModel instance. If None, uses cached model.
 
     Returns:
         1D numpy array representing the text embedding, or None on failure.
@@ -137,12 +186,16 @@ def generate_embedding(text: Optional[str], model=None) -> Optional[np.ndarray]:
         return None
 
     try:
-        embedding = active_model.encode(
-            text.strip(),
-            convert_to_numpy=True,
-            show_progress_bar=False,
-        )
-        return embedding
+        if isinstance(active_model, BaseNLPModel):
+            return active_model.generate_embedding(text.strip())
+        elif hasattr(active_model, "encode"):
+            embedding = active_model.encode(
+                text.strip(),
+                convert_to_numpy=True,
+                show_progress_bar=False,
+            )
+            return np.asarray(embedding, dtype=np.float32)
+        return None
     except Exception as exc:
         logger.warning("Error generating embedding for text: %s", exc)
         return None
@@ -158,7 +211,7 @@ def calculate_text_similarity(
     Args:
         text1: First text snippet.
         text2: Second text snippet.
-        model: Optional SentenceTransformer instance.
+        model: Optional SentenceTransformer or BaseNLPModel instance.
 
     Returns:
         Similarity score in range [0.0, 1.0], or None if model unavailable.
@@ -171,6 +224,8 @@ def calculate_text_similarity(
         return None
 
     try:
+        if isinstance(active_model, BaseNLPModel):
+            return active_model.compute_similarity(text1, text2)
         emb1 = generate_embedding(text1, model=active_model)
         emb2 = generate_embedding(text2, model=active_model)
         if emb1 is None or emb2 is None:
@@ -280,8 +335,11 @@ def identify_semantically_related_skills(
 
             for cand_name, cand_emb in zip(valid_candidates, candidate_embeddings):
                 sim = compute_cosine_similarity(req_emb, cand_emb)
-                if sim > best_sim:
-                    best_sim = sim
+                # Combine embedding similarity with recognized domain priors
+                prior = _domain_semantic_prior(req, cand_name)
+                combined_sim = max(float(sim), prior)
+                if combined_sim > best_sim:
+                    best_sim = combined_sim
                     best_cand = cand_name
 
             if best_sim >= threshold and best_cand:

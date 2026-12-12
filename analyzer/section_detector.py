@@ -63,11 +63,17 @@ SECTION_PATTERNS = {
     "certifications": {
         "certifications", "certification", "certificates", "courses",
         "licenses and certifications", "certifications and licenses",
-        "professional certifications", "accreditations",
+        "professional certifications", "accreditations", "credentials",
+        "online courses", "coursework", "licenses", "certifications and credentials",
+        "professional credentials", "courses and certificates",
+        "courses and certifications", "certifications and courses",
     },
     "achievements": {
         "achievements", "awards", "honors and awards", "awards and achievements",
         "key achievements", "honors", "accomplishments", "accolades",
+        "recognitions", "awards and recognitions", "honors and accomplishments",
+        "key accomplishments", "notable achievements", "academic achievements",
+        "awards and honors", "achievements and awards",
     },
     "languages": {
         "languages", "language proficiency", "languages known",
@@ -168,3 +174,25 @@ def get_detected_sections(text: Optional[str]) -> List[str]:
         key for key, _ in STANDARD_SECTIONS
         if sections.get(key, "").strip()
     ]
+
+
+def section_evidence_references(extraction):
+    """Return source block references for recognized section text, without rescoring it."""
+    sections = {key: [] for key, _ in STANDARD_SECTIONS}
+    sections["header"] = []
+    current = "header"
+    offset = 0
+    for line in extraction.text.splitlines(keepends=True):
+        heading = normalize_heading(line)
+        if heading:
+            current = heading
+        if line.strip():
+            for block in extraction.blocks:
+                if block.start < offset + len(line) and block.end > offset:
+                    reference = {"block_id": block.id, "location": block.location,
+                                 "method": block.method, "start": max(offset, block.start),
+                                 "end": min(offset + len(line.rstrip("\n")), block.end)}
+                    if reference["end"] > reference["start"] and reference not in sections[current]:
+                        sections[current].append(reference)
+        offset += len(line)
+    return sections
