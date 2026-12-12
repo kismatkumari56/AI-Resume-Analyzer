@@ -216,3 +216,60 @@ def build_txt_report(data):
     lines.append(divider_double)
 
     return "\n".join(lines)
+
+
+def build_comparison_txt_report(comparison: dict) -> str:
+    """Build a plain-text Resume Optimization Progress Report."""
+    lines = [
+        "=" * 60,
+        "RESUME OPTIMIZATION PROGRESS REPORT",
+        "=" * 60,
+        f"Score Before: {comparison.get('score_before', 0)} / 100",
+        f"Score After : {comparison.get('score_after', 0)} / 100",
+        f"Overall Delta: {comparison.get('overall_delta', 0):+d} pts",
+        "",
+        "CATEGORY DELTAS:",
+    ]
+    for cat, vals in (comparison.get("category_deltas") or {}).items():
+        lines.append(f"  - {cat}: {vals.get('before', 0)} -> {vals.get('after', 0)} ({vals.get('delta', 0):+d})")
+    lines.append("")
+    lines.append(f"Added Skills  : {', '.join(comparison.get('added_skills') or []) or 'None'}")
+    lines.append(f"Dropped Skills: {', '.join(comparison.get('dropped_skills') or []) or 'None'}")
+    lines.append(f"Roadmap Tasks Resolved: {(comparison.get('roadmap_resolution') or {}).get('resolved_count', 0)}")
+    bdiff = comparison.get("bullet_diff") or {}
+    lines.append(f"Lines Added: {bdiff.get('added_count', 0)} | Lines Removed: {bdiff.get('removed_count', 0)}")
+    return "\n".join(lines)
+
+
+def build_comparison_report(comparison: dict) -> bytes:
+    """Build a PDF Resume Optimization Progress Report."""
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_fill_color(*PURPLE)
+    pdf.rect(0, 0, pdf.w, 28, "F")
+    pdf.set_xy(pdf.l_margin, 8)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 18)
+    pdf.cell(0, 10, "Resume Optimization Progress Report", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_y(34)
+    pdf.set_text_color(*TEXT)
+
+    _heading(pdf, "Score Comparison")
+    _write(
+        pdf,
+        f"Before: {comparison.get('score_before', 0)}/100  ->  "
+        f"After: {comparison.get('score_after', 0)}/100  "
+        f"({comparison.get('overall_delta', 0):+d} pts)"
+    )
+    for cat, vals in (comparison.get("category_deltas") or {}).items():
+        _write(pdf, f"  {cat}: {vals.get('before', 0)} -> {vals.get('after', 0)} ({vals.get('delta', 0):+d})")
+
+    _heading(pdf, "Skill Differential")
+    _write(pdf, "Added Skills: " + (", ".join(comparison.get("added_skills") or []) or "None"))
+    _write(pdf, "Dropped Skills: " + (", ".join(comparison.get("dropped_skills") or []) or "None"))
+
+    _heading(pdf, "Roadmap & Bullet Diff")
+    _write(pdf, f"Roadmap Tasks Resolved: {(comparison.get('roadmap_resolution') or {}).get('resolved_count', 0)}")
+    bdiff = comparison.get("bullet_diff") or {}
+    _write(pdf, f"Added Lines: {bdiff.get('added_count', 0)} | Removed Lines: {bdiff.get('removed_count', 0)}")
+    return bytes(pdf.output())

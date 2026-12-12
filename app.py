@@ -20,7 +20,13 @@ from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
 from analyzer.job_matcher import match_resume_to_job
-from analyzer.report_generator import build_report, build_txt_report
+from analyzer.report_generator import (
+    build_comparison_report,
+    build_comparison_txt_report,
+    build_report,
+    build_txt_report,
+)
+from analyzer.version_comparator import build_analysis_snapshot, compare_resume_analyses
 from analyzer.section_quality import analyze_section_quality
 from analyzer.project_checker import check_project_descriptions
 from analyzer.action_verb_analyzer import analyze_action_verbs
@@ -212,6 +218,14 @@ def analyze():
         )
         session["roadmap"] = roadmap
         session["completed_tasks"] = []
+        session["last_analysis_snapshot"] = {
+            "text": resume_text[:12000],
+            "score": resume_score,
+            "breakdown": score_breakdown,
+            "skills": found_skills,
+            "readability": readability_analysis,
+            "word_count": len(resume_text.split()),
+        }
 
         # Results for the PDF report (sent back by the Download button)
         report = {
@@ -542,6 +556,116 @@ def toggle_roadmap_task():
         "total_tasks": roadmap["total_tasks"],
         "completion_percentage": roadmap["completion_percentage"],
     })
+
+
+def _extract_uploaded_resume_text(uploaded_file) -> str:
+    """Safely save, extract text from, and remove a temporary uploaded resume file."""
+    filename = uploaded_file.filename or ""
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"Unsupported file type '{ext}'. Upload PDF or DOCX.")
+    tmp_path = os.path.join(app.config["UPLOAD_FOLDER"], generate_secure_filename(ext))
+    uploaded_file.save(tmp_path)
+    try:
+        return extract_resume_text(tmp_path)
+    finally:
+        remove_temp_file(tmp_path)
+
+
+@app.route("/compare", methods=["GET", "POST"])
+def compare_resumes():
+    """Compare two resume versions or benchmark a revised upload against the active session."""
+    baseline_session = session.get("last_analysis_snapshot")
+
+    if request.method == "GET":
+        return render_template(
+            "compare.html",
+            comparison=None,
+            comparison_json="",
+            has_session_baseline=bool(baseline_session),
+            error=None,
+        )
+
+    try:
+        if request.is_json and request.json:
+            text_a = str(request.json.get("baseline_text") or "")
+            text_b = str(request.json.get("revised_text") or "")
+            if not text_a.strip() and baseline_session:
+                snap_a = dict(baseline_session)
+                snap_a["roadmap"] = session.get("roadmap")
+            else:
+                snap_a = build_analysis_snapshot(text_a)
+            snap_b = build_analysis_snapshot(text_b)
+        else:
+            file_a = request.files.get("resume_a")
+            file_b = request.files.get("resume_b")
+            if not file_b or not file_b.filename:
+                raise ValueError("Please upload a revised resume (Version B) to compare.")
+
+            if file_a and file_a.filename:
+                text_a = _extract_uploaded_resume_text(file_a)
+                snap_a = build_analysis_snapshot(text_a)
+            elif baseline_session:
+                snap_a = dict(baseline_session)
+                snap_a["roadmap"] = session.get("roadmap")
+            else:
+                raise ValueError("Please upload an original resume (Version A) or analyze a resume first.")
+
+            text_b = _extract_uploaded_resume_text(file_b)
+            snap_b = build_analysis_snapshot(text_b)
+
+        comparison = compare_resume_analyses(snap_a, snap_b)
+        if wants_json_response(request):
+            return jsonify({"status": "success", "comparison": comparison}), 200
+
+        return render_template(
+            "compare.html",
+            comparison=comparison,
+            comparison_json=json.dumps(comparison),
+            has_session_baseline=bool(baseline_session),
+            error=None,
+        )
+    except Exception as exc:
+        if wants_json_response(request):
+            return jsonify({"status": "error", "error": str(exc)}), 400
+        return render_template(
+            "compare.html",
+            comparison=None,
+            comparison_json="",
+            has_session_baseline=bool(baseline_session),
+            error=str(exc),
+        ), 400
+
+
+@app.route("/download-comparison-report", methods=["POST"])
+def download_comparison_report():
+    """Export the comparison progress report as PDF or TXT."""
+    raw_json = request.form.get("comparison_json") or (request.json.get("comparison_json") if request.is_json and request.json else "")
+    fmt = (request.form.get("format") or (request.json.get("format") if request.is_json and request.json else "pdf") or "pdf").lower()
+    try:
+        comparison = json.loads(raw_json) if isinstance(raw_json, str) and raw_json.strip() else {}
+    except json.JSONDecodeError:
+        return jsonify({"error": "Invalid comparison payload"}), 400
+
+    if not comparison:
+        return jsonify({"error": "Missing comparison payload"}), 400
+
+    if fmt == "txt":
+        txt_body = build_comparison_txt_report(comparison)
+        return send_file(
+            io.BytesIO(txt_body.encode("utf-8")),
+            mimetype="text/plain",
+            as_attachment=True,
+            download_name="resume_comparison_report.txt",
+        )
+
+    pdf_bytes = build_comparison_report(comparison)
+    return send_file(
+        io.BytesIO(pdf_bytes),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name="resume_comparison_report.pdf",
+    )
 
 
 if __name__ == "__main__":
