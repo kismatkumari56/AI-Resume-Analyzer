@@ -93,6 +93,23 @@ def build_report(data):
             _write(pdf, "Semantically related skills: " + ", ".join(semantic_items))
         _write(pdf, "Missing skills: " + (", ".join(match.get("missing_skills", [])) or "None"))
 
+    impact = data.get("impact_analysis") or {}
+    if impact.get("total_bullets"):
+        _heading(pdf, "Quantifiable Impact & Achievement Analysis")
+        _write(
+            pdf,
+            f"Impact Score: {impact.get('overall_impact_score', 0)}/100 | "
+            f"Impact Density: {impact.get('impact_density_ratio', 0)}% "
+            f"({impact.get('quantified_bullets', 0)}/{impact.get('total_bullets', 0)} bullets quantified)"
+        )
+        tiers = impact.get("tier_counts") or {}
+        _write(
+            pdf,
+            f"Strong XYZ/STAR: {tiers.get('Strong XYZ / STAR', 0)} | "
+            f"Partial: {tiers.get('Partial / Semi-Quantified', 0)} | "
+            f"Passive: {tiers.get('Passive / Duty-Based', 0)}"
+        )
+
     pdf.ln(8)
     pdf.set_font("Helvetica", "I", 9)
     pdf.set_text_color(120, 120, 140)
@@ -207,6 +224,26 @@ def build_txt_report(data):
         lines.append(f"Missing Skills: {', '.join(missing_skills) if missing_skills else 'None'}")
         if match.get("semantic_match_percentage") is not None:
             lines.append(f"Semantic Alignment: {match.get('semantic_match_percentage')}%")
+        lines.append("")
+
+    impact = data.get("impact_analysis") or {}
+    if impact.get("total_bullets"):
+        lines.append(divider_single)
+        lines.append("QUANTIFIABLE IMPACT & ACHIEVEMENT ANALYSIS")
+        lines.append(divider_single)
+        lines.append(
+            f"Impact Score: {impact.get('overall_impact_score', 0)}/100 | "
+            f"Impact Density: {impact.get('impact_density_ratio', 0)}% "
+            f"({impact.get('quantified_bullets', 0)}/{impact.get('total_bullets', 0)} bullets)"
+        )
+        tiers = impact.get("tier_counts") or {}
+        lines.append(
+            f"Strong XYZ/STAR: {tiers.get('Strong XYZ / STAR', 0)} | "
+            f"Partial: {tiers.get('Partial / Semi-Quantified', 0)} | "
+            f"Passive: {tiers.get('Passive / Duty-Based', 0)}"
+        )
+        for tip in (impact.get("rewrite_suggestions") or [])[:3]:
+            lines.append(f"  * {tip}")
         lines.append("")
 
     # Footer
