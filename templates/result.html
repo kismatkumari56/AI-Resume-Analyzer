@@ -209,6 +209,26 @@
 
 
 
+    {% if seniority_analysis and seniority_analysis.entries_count > 0 %}
+    <!-- Career Seniority & Net Tenure (Issue #109) -->
+    <section class="result-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 18px;">Career Seniority &amp; Progression</h2>
+            <span class="tag">{{ seniority_analysis.seniority_tier }}</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; font-size: 14px;">
+            <span class="skill-tag">Net Experience: {{ seniority_analysis.net_formatted }}</span>
+            <span class="skill-tag">Full-Time: {{ seniority_analysis.full_time_formatted }}</span>
+            <span class="skill-tag">Internships: {{ seniority_analysis.internship_formatted }}</span>
+            <span class="skill-tag">Velocity Score: {{ seniority_analysis.career_velocity_score }}/100</span>
+            <span class="skill-tag">Promotions: {{ seniority_analysis.promotions|length }}</span>
+        </div>
+        {% if seniority_analysis.role_alignment and seniority_analysis.role_alignment.warning %}
+        <p style="margin-top: 10px; font-size: 13px;">{{ seniority_analysis.role_alignment.warning }}</p>
+        {% endif %}
+    </section>
+    {% endif %}
+
     <!-- Detected Skills -->
     <section class="result-card">
 

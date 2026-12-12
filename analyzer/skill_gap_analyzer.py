@@ -796,6 +796,7 @@ def get_best_matching_role(resume_skills: Any) -> str:
 def analyze_skill_gap(
     resume_skills: Any,
     target_role: Optional[str] = None,
+    experience_text: str = "",
 ) -> Dict[str, Any]:
     """Perform a personalized skill gap analysis comparing resume skills to a target career role.
 
@@ -904,6 +905,12 @@ def analyze_skill_gap(
 
     all_roles_summary.sort(key=lambda r: r["match_percentage"], reverse=True)
 
+    seniority_alignment = None
+    if experience_text and experience_text.strip():
+        from analyzer.seniority_analyzer import analyze_career_seniority
+        sen = analyze_career_seniority(experience_text, target_role=resolved_role)
+        seniority_alignment = sen.get("role_alignment")
+
     return {
         "target_role": resolved_role,
         "is_auto_detected_role": is_auto_detected,
@@ -917,4 +924,5 @@ def analyze_skill_gap(
         "learning_recommendations": learning_recommendations,
         "summary": summary,
         "all_roles_summary": all_roles_summary,
+        "seniority_alignment": seniority_alignment,
     }
