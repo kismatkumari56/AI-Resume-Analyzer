@@ -91,6 +91,7 @@ COMMON_SYMBOLS = set("•▪●◦■–—‘’“”₹€£©®·…")
 def detect_sections(text):
     """Return the set of section keys whose heading appears in the text."""
     found = set()
+    text = text or ""
 
     for line in text.splitlines():
         line = line.strip()
@@ -109,18 +110,31 @@ def detect_sections(text):
     return found
 
 
-def check_contact(text):
-    """Check which contact details are present as plain text."""
+def check_contact(text, extracted_links=None):
+    """Check which contact details are present in plain text or extracted links."""
+    text = text or ""
+    has_email = bool(EMAIL_RE.search(text))
+    has_phone = bool(PHONE_RE.search(text))
+    has_profile_link = bool(LINK_RE.search(text))
+
+    if extracted_links:
+        has_email = has_email or bool(extracted_links.get("emails"))
+        has_phone = has_phone or bool(extracted_links.get("phone_numbers"))
+        has_profile_link = has_profile_link or bool(
+            extracted_links.get("linkedin_urls") or extracted_links.get("github_urls")
+        )
+
     return {
-        "email": bool(EMAIL_RE.search(text)),
-        "phone": bool(PHONE_RE.search(text)),
-        "profile_link": bool(LINK_RE.search(text)),
+        "email": has_email,
+        "phone": has_phone,
+        "profile_link": has_profile_link,
     }
 
 
 def check_formatting(text):
     """Return a list of (severity, message) formatting/readability issues."""
     issues = []
+    text = text or ""
     stripped = text.strip()
     words = stripped.split()
 
@@ -161,7 +175,7 @@ def check_formatting(text):
         1 for ch in text
         if ord(ch) > 127 and ch not in COMMON_SYMBOLS and not ch.isalpha()
     )
-    if odd_chars / len(text) > 0.01:
+    if len(text) > 0 and odd_chars / len(text) > 0.01:
         issues.append((
             "medium",
             "Many special symbols or icons detected. Decorative icons may be "
@@ -192,6 +206,8 @@ def check_formatting(text):
 
 def check_keywords(text, found_skills):
     """Check keyword usage: skills, action verbs and measurable results."""
+    text = text or ""
+    found_skills = found_skills or []
     words_in_text = set(re.findall(r"[a-z]+", text.lower()))
 
     return {
@@ -223,11 +239,12 @@ def get_rating(score):
     return "Weak"
 
 
-def analyze_ats(text, found_skills=None):
+def analyze_ats(text, found_skills=None, extracted_links=None):
     """Run the ATS analysis and return a dictionary for the results page.
 
-    text         -- text extracted from the resume PDF
-    found_skills -- skills detected by skills_extractor.extract_skills()
+    text            -- text extracted from the resume PDF
+    found_skills    -- skills detected by skills_extractor.extract_skills()
+    extracted_links -- optional structured link summary from link_extractor
     """
     text = text or ""
     found_skills = found_skills or []
@@ -259,7 +276,7 @@ def analyze_ats(text, found_skills=None):
                 )
 
     # 2. Contact details (15 points)
-    contact = check_contact(text)
+    contact = check_contact(text, extracted_links=extracted_links)
     contact_score = (
         (6 if contact["email"] else 0)
         + (5 if contact["phone"] else 0)
@@ -272,6 +289,14 @@ def analyze_ats(text, found_skills=None):
         recommendations.append("Add your phone number as plain text.")
     if not contact["profile_link"]:
         recommendations.append("Add your LinkedIn or GitHub profile link.")
+    if extracted_links and any(
+        link.get("category") in ("email", "phone", "linkedin", "github")
+        for link in extracted_links.get("embedded_only_links", [])
+    ):
+        recommendations.append(
+            "Some contact or profile links appear only as embedded hyperlinks behind anchor text. "
+            "Include plain-text URLs and email addresses so legacy ATS parsers can read them."
+        )
 
     # 3. Formatting and readability (25 points)
     issues = check_formatting(text)

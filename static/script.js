@@ -51,31 +51,204 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const themeToggle = document.getElementById("themeToggle");
 
-    if (!themeToggle) return;
-
-    function isDark() {
-        return document.documentElement.getAttribute("data-theme") === "dark";
-    }
-
-    function updateButton() {
-        if (isDark()) {
-            themeToggle.textContent = "☀️ Light Mode";
-            themeToggle.setAttribute("aria-label", "Switch to light mode");
-        } else {
-            themeToggle.textContent = "🌙 Dark Mode";
-            themeToggle.setAttribute("aria-label", "Switch to dark mode");
+    if (themeToggle) {
+        function isDark() {
+            return document.documentElement.getAttribute("data-theme") === "dark";
         }
+
+        function updateButton() {
+            if (isDark()) {
+                themeToggle.textContent = "☀️ Light Mode";
+                themeToggle.setAttribute("aria-label", "Switch to light mode");
+            } else {
+                themeToggle.textContent = "🌙 Dark Mode";
+                themeToggle.setAttribute("aria-label", "Switch to dark mode");
+            }
+        }
+
+        updateButton();
+
+        themeToggle.addEventListener("click", function () {
+
+            const newTheme = isDark() ? "light" : "dark";
+
+            switchTheme(newTheme);
+            saveTheme(newTheme);
+            updateButton();
+        });
     }
 
-    updateButton();
+    // ==========================================
+    // ROADMAP TASK COMPLETION LOGIC
+    // ==========================================
+    const checkboxes = document.querySelectorAll(".roadmap-task-checkbox");
+    if (checkboxes.length > 0) {
+        const progressBar = document.getElementById("roadmap-progress-bar");
+        const progressText = document.getElementById("roadmap-progress-text");
 
-    themeToggle.addEventListener("click", function () {
+        function updateRoadmapProgress() {
+            let completed = 0;
+            const total = checkboxes.length;
 
-        const newTheme = isDark() ? "light" : "dark";
+            checkboxes.forEach(function (cb) {
+                const taskId = cb.getAttribute("data-task-id");
+                const card = document.getElementById("card_" + taskId);
+                if (cb.checked) {
+                    completed++;
+                    if (card) {
+                        card.style.opacity = "0.65";
+                        const title = card.querySelector(".task-title");
+                        if (title) title.style.textDecoration = "line-through";
+                    }
+                } else {
+                    if (card) {
+                        card.style.opacity = "1";
+                        const title = card.querySelector(".task-title");
+                        if (title) title.style.textDecoration = "none";
+                    }
+                }
+            });
 
-        switchTheme(newTheme);
-        saveTheme(newTheme);
-        updateButton();
+            const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+            if (progressBar) {
+                progressBar.style.width = pct + "%";
+                progressBar.setAttribute("data-width", pct);
+            }
+            if (progressText) {
+                progressText.textContent = `${completed} of ${total} Tasks Completed (${pct}%)`;
+            }
+        }
+
+        checkboxes.forEach(function (cb) {
+            const taskId = cb.getAttribute("data-task-id");
+
+            cb.addEventListener("change", function () {
+                updateRoadmapProgress();
+
+                // Sync with server session
+                try {
+                    fetch("/roadmap/toggle", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ task_id: taskId, completed: cb.checked }),
+                    }).catch(function () {});
+                } catch (e) {}
+            });
+        });
+
+        updateRoadmapProgress();
+    }
+
+});
+
+// ---------------------------------------------------------------------------
+// Resume upload validation & drag-and-drop handling
+// Keep MAX_RESUME_SIZE_MB in sync with MAX_CONTENT_LENGTH in app.py.
+// ---------------------------------------------------------------------------
+document.addEventListener("DOMContentLoaded", function () {
+    const MAX_RESUME_SIZE_MB = 10;
+    const MAX_RESUME_SIZE_BYTES = MAX_RESUME_SIZE_MB * 1024 * 1024;
+    const ALLOWED_EXTENSIONS = [".pdf", ".docx"];
+
+    const box = document.querySelector(".upload-box");
+    const input = document.getElementById("resume-input") || document.querySelector('input[type="file"][name="resume"]');
+    if (!input) return;
+
+    const form = input.closest("form");
+    const nameEl = document.getElementById("file-name");
+    const errorEl = document.getElementById("upload-error");
+
+    function formatSize(bytes) {
+        return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+    }
+
+    function validateFile(file) {
+        if (!file) return "";
+        const name = file.name.toLowerCase();
+        if (!ALLOWED_EXTENSIONS.some(function (ext) { return name.endsWith(ext); })) {
+            return "Invalid file format. Please upload a PDF or DOCX file.";
+        }
+        if (file.size > MAX_RESUME_SIZE_BYTES) {
+            return (
+                "File is too large (" + formatSize(file.size) + "). " +
+                "Maximum allowed size is " + MAX_RESUME_SIZE_MB + " MB. " +
+                "Please choose a smaller file."
+            );
+        }
+        return "";
+    }
+
+    function showError(message) {
+        if (errorEl) errorEl.textContent = message;
+        if (nameEl) nameEl.textContent = "";
+    }
+
+    function applyFile(file) {
+        const error = validateFile(file);
+        if (error) {
+            showError(error);
+            input.value = "";
+            input.setCustomValidity("");
+            return false;
+        }
+        if (errorEl) errorEl.textContent = "";
+        if (nameEl) nameEl.textContent = file ? "Selected: " + file.name : "";
+        input.setCustomValidity("");
+        return true;
+    }
+
+    input.addEventListener("change", function () {
+        if (input.files && input.files.length) {
+            applyFile(input.files[0]);
+        } else {
+            if (errorEl) errorEl.textContent = "";
+            if (nameEl) nameEl.textContent = "";
+            input.setCustomValidity("");
+        }
     });
 
+    if (form) {
+        form.addEventListener("submit", function (event) {
+            const file = input.files && input.files[0];
+            if (!file) {
+                event.preventDefault();
+                showError("Please choose a PDF or DOCX resume before analyzing.");
+                return;
+            }
+            if (!applyFile(file)) {
+                event.preventDefault();
+            }
+        });
+    }
+
+    if (!box) return;
+
+    ["dragenter", "dragover"].forEach(function (evt) {
+        box.addEventListener(evt, function (e) {
+            e.preventDefault();
+            box.classList.add("dragover");
+        });
+    });
+
+    ["dragleave", "drop"].forEach(function (evt) {
+        box.addEventListener(evt, function (e) {
+            e.preventDefault();
+            box.classList.remove("dragover");
+        });
+    });
+
+    box.addEventListener("drop", function (e) {
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (!files || files.length !== 1) {
+            showError("Please drop only one file.");
+            return;
+        }
+        if (applyFile(files[0])) {
+            input.files = files;
+        }
+    });
+
+    ["dragover", "drop"].forEach(function (evt) {
+        window.addEventListener(evt, function (e) { e.preventDefault(); });
+    });
 });
