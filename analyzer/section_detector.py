@@ -7,6 +7,8 @@ heading variations, and groups the extracted content by section.
 import re
 from typing import Dict, List, Optional, Tuple
 
+from analyzer.multilingual import MULTILINGUAL_SECTION_ALIASES, normalize_heading_text
+
 # Canonical section keys and their human-readable display names
 STANDARD_SECTIONS = [
     ("contact_info", "Contact Information"),
@@ -125,6 +127,13 @@ def normalize_heading(line: str) -> Optional[str]:
     for canonical_key, aliases in SECTION_PATTERNS.items():
         if normalized in aliases:
             return canonical_key
+
+    # Check cross-lingual section aliases (Hindi, Hinglish, Spanish, French, German)
+    unicode_normalized = normalize_heading_text(raw_line)
+    if unicode_normalized:
+        for canonical_key, ml_aliases in MULTILINGUAL_SECTION_ALIASES.items():
+            if unicode_normalized in ml_aliases:
+                return canonical_key
 
     return None
 
