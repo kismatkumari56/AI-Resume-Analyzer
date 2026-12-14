@@ -220,6 +220,60 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         });
     }
+ feature/improve-resume-upload-ui
+});
+document.addEventListener("DOMContentLoaded", function () {
+  const box = document.querySelector(".upload-box");
+  const input = document.getElementById("resume-input");
+  const nameEl = document.getElementById("file-name");
+  const errorEl = document.getElementById("upload-error");
+  const selectedFile = document.getElementById("selectedFile");
+  if (!box || !input) return;
+
+  const MAX_SIZE = 10 * 1024 * 1024;
+  const ALLOWED = [".pdf", ".docx"];
+
+  function validate(file) {
+    const name = file.name.toLowerCase();
+    if (!ALLOWED.some((ext) => name.endsWith(ext))) {
+      return "Invalid file format. Please upload a PDF or DOCX file.";
+    }
+    if (file.size > MAX_SIZE) return "File size exceeds the 10 MB limit.";
+    return "";
+  }
+
+  function showFile(file) {
+    const error = validate(file);
+    if (error) {
+      errorEl.textContent = error;
+      nameEl.textContent = "";
+      if (selectedFile) {
+        selectedFile.textContent = "No file selected";
+      }
+      input.value = "";
+      return false;
+    }
+    errorEl.textContent = "";
+    nameEl.textContent = "Selected: " + file.name;
+
+    if (selectedFile) {
+      const fileSize = (file.size / (1024 * 1024)).toFixed(2);
+      selectedFile.textContent =
+        "Selected: " + file.name + " (" + fileSize + " MB)";
+    }
+
+    return true;
+  }
+
+  input.addEventListener("change", function () {
+    if (input.files.length) showFile(input.files[0]);
+  });
+
+  ["dragenter", "dragover"].forEach(function (evt) {
+    box.addEventListener(evt, function (e) {
+      e.preventDefault();
+      box.classList.add("dragover");
+
 
     if (!box) return;
 
@@ -228,6 +282,7 @@ document.addEventListener("DOMContentLoaded", function () {
             e.preventDefault();
             box.classList.add("dragover");
         });
+
     });
 
     ["dragleave", "drop"].forEach(function (evt) {
