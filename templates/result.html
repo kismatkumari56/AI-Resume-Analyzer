@@ -41,7 +41,19 @@
 
     <h1>Your Resume Analysis</h1>
 
+    {% if warnings %}
+    <section class="result-card" role="status">
+        <h2>Some results are unavailable</h2>
+        <p>The rest of your analysis is ready. You can still download your report.</p>
+        <ul>
+            {% for warning in warnings %}
+            <li>{{ warning.message }}</li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% else %}
     <p>Here is your personalized resume report.</p>
+    {% endif %}
 
 </header>
 
@@ -260,6 +272,7 @@
     </section>
     {% endif %}
 
+    {% if found_skills is not none %}
     <!-- Detected Skills -->
     <section class="result-card">
 
@@ -316,10 +329,11 @@
     </section>
 
 
+    {% endif %}
     <!-- Certifications and Achievements (Issue #56) -->
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 24px;">
 
-        <!-- Certifications -->
+        {% if certifications is not none %}
         <section class="result-card" style="margin-bottom: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
                 <h2 style="margin: 0; font-size: 18px;">Certifications</h2>
@@ -341,7 +355,8 @@
             {% endif %}
         </section>
 
-        <!-- Achievements -->
+        {% endif %}
+        {% if achievements is not none %}
         <section class="result-card" style="margin-bottom: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
                 <h2 style="margin: 0; font-size: 18px;">Achievements & Awards</h2>
@@ -363,6 +378,7 @@
             {% endif %}
         </section>
 
+        {% endif %}
     </div>
     <!-- Personalized Skill Gap Analysis -->
     {% if skill_gap %}
@@ -503,6 +519,7 @@
     {% endif %}
 
 
+    {% if keyword_analysis is not none %}
     <!-- Keyword Analysis -->
     <section class="result-card keyword-card">
 
@@ -674,6 +691,7 @@
     </section>
 
 
+    {% endif %}
     <!-- Duplicate & Semantic Similarity Detection -->
     {% if duplicate_analysis %}
     <section class="result-card duplicate-analysis-card">
@@ -738,6 +756,7 @@
     {% endif %}
 
 
+    {% if suggestions is not none %}
     <!-- Suggestions -->
     <section class="result-card">
 
@@ -754,6 +773,8 @@
     </section>
 
 
+    {% endif %}
+    {% if recommendations is not none %}
     <!-- Recommendations (kept separate from the original resume text) -->
     <section class="result-card">
 
@@ -784,6 +805,8 @@
     </section>
 
 
+    {% endif %}
+    {% if ats_result is not none %}
     <!-- ATS Compatibility -->
     <section class="result-card">
 
@@ -852,6 +875,7 @@
     </section>
 
 
+    {% endif %}
     <!-- ATS Structural Compliance Auditor -->
     {% if ats_audit %}
     <section class="result-card">
@@ -1559,6 +1583,10 @@
                     ⬇ Export as .MD
                 </button>
             </form>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Multi-Role Portfolio Matcher -->
     {% if multi_role_match and multi_role_match.has_roles %}
     <section class="result-card" id="multiRoleDashboard">
@@ -1742,7 +1770,9 @@
                 <span class="tag" style="background: var(--surface-soft, #f3f0fc); color: var(--accent, #7054d9); font-weight: 600;">
                     3-Phase Action Plan
                 </span>
+                {% if roadmap_id %}
                 <a href="{{ url_for('view_roadmap', roadmap_id=roadmap_id) }}" class="back-link" style="font-size: 12px; margin: 0;">Open Full View ↗</a>
+                {% endif %}
             </div>
         </div>
 
@@ -1787,7 +1817,8 @@
                     <label class="task-card" id="card_{{ task.id }}" style="display: flex; gap: 12px; align-items: flex-start; padding: 12px; background: var(--surface-soft, #faf9fe); border-radius: 8px; border: 1px solid var(--border, #eef0f6); cursor: pointer; transition: all 0.2s ease;">
                         <input type="checkbox"
                                class="roadmap-task-checkbox"
-                               data-roadmap-id="{{ roadmap_id }}"
+                               {% if not roadmap_id %}disabled{% endif %}
+                               data-roadmap-id="{{ roadmap_id or '' }}"
                                data-task-id="{{ task.id }}"
                                data-save-url="{{ url_for('toggle_roadmap_task') }}"
                                data-priority="{{ task.priority }}"

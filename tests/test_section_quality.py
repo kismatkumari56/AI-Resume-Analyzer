@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import unittest
 from analyzer.section_quality import analyze_section_quality
 
@@ -173,7 +174,7 @@ class TestResumeSectionQualityAnalysis(unittest.TestCase):
             "resume": (io.BytesIO(b"%PDF-1.4 test"), "test_resume.pdf"),
         }
 
-        with patch("app.extract_resume_text", return_value=resume_content):
+        with mock_resume_document(resume_content):
             response = test_client.post("/analyze", data=data, content_type="multipart/form-data")
             self.assertEqual(response.status_code, 200)
             self.assertIn(b"Section Quality & Completeness", response.data)

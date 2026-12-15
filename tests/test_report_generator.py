@@ -119,6 +119,68 @@ class TxtReportTests(unittest.TestCase):
         self.assertNotIn("JOB DESCRIPTION MATCH", txt)
 
 
+class ExportParityTests(unittest.TestCase):
+    def test_findings_in_both_formats(self):
+        data = dict(
+            DATA,
+            ats_result={"score": 0, "formatting_issues": [{"message": "Avoid columns"}]},
+            ats_audit={"problematic_elements": [{"element": "Floating textbox"}]},
+            section_quality={"sections": {"education": {"suggestions": ["Add degree"]}}},
+            project_analysis={"projects": [{"title": "Graph Explorer", "raw_text": "PRIVATE"}]},
+            action_verbs={"sentence_suggestions": [{"message": "Use implemented"}]},
+            readability={"reading_level": "Intermediate"},
+            timeline={"inconsistencies": [{"message": "Overlapping dates"}]},
+            certifications=["Cloud Practitioner"],
+            achievements=["Hackathon winner"],
+            duplicate_analysis={"duplicate_pairs": [{"suggestion": "Combine bullets"}]},
+            skill_gap={"learning_recommendations": [{"skill": "Redis", "learning_tip": "Study caching"}]},
+            keyword_analysis={"keywords": [{"keyword": "Analytics"}]},
+            interview_prep={"questions": [{"question": "Explain your design"}]},
+            roadmap={"phases": [{"name": "Week one", "tasks": [
+                {"id": "INTERNAL", "title": "Update portfolio", "completed": True}
+            ]}]},
+        )
+        for text in (build_txt_report(data), pdf_text(build_report(data))):
+            for value in ("Avoid columns", "Floating textbox", "Add degree", "Graph Explorer",
+                          "Use implemented", "Intermediate", "Overlapping dates", "Cloud Practitioner",
+                          "Hackathon winner", "Combine bullets", "Study caching", "Analytics",
+                          "Explain your design", "Week one", "Update portfolio", "Score: 0",
+                          "Project Alpha", "Python, Flask"):
+                self.assertIn(value, text)
+            for value in ("PRIVATE", "INTERNAL", "{'", "None", "learning_recommendations"):
+                self.assertNotIn(value, text)
+
+    def test_malformed_optional_fields(self):
+        data = {
+            "score": 62, "skills": None, "breakdown": ["bad"], "suggestions": [None, {}],
+            "section_quality": {"sections": {"invalid": 12}}, "recommendations": [None],
+            "ats_result": {"formatting_issues": [None, {"message": ["bad"]}]},
+            "project_analysis": {"projects": [None, 9]}, "timeline": False,
+            "job_match": {"has_job_description": True, "semantically_related_skills": [None]},
+            "warnings": [None, {"message": "Skills unavailable"}],
+            "roadmap": {"phases": [None, {"tasks": [None, {"title": "Review CV"}]}]},
+        }
+        for text in (build_txt_report(data), pdf_text(build_report(data))):
+            self.assertIn("62 / 100", text)
+            self.assertIn("Skills unavailable", text)
+            self.assertIn("Review CV", text)
+            self.assertNotIn("No matching skills", text)
+            self.assertNotIn("None", text)
+            self.assertNotIn("bad", text)
+
+    def test_long_pdf_preserves_order_and_last_task(self):
+        tasks = [{"title": f"Review item {n:03}", "description": "Review <API> & SQL " * 6}
+                 for n in range(90)]
+        tasks.append({"title": "Z" * 500, "description": "Final checkpoint"})
+        reader = PdfReader(io.BytesIO(build_report({"roadmap": {"all_tasks": tasks}})))
+        self.assertGreater(len(reader.pages), 1)
+        pages = [page.extract_text() for page in reader.pages]
+        self.assertTrue(all(page.strip() for page in pages))
+        self.assertIn("Review item 000", pages[0])
+        self.assertIn("Final checkpoint", pages[-1])
+        self.assertEqual("\n".join(pages).count("Review item"), 90)
+
+
 class DownloadRouteTests(unittest.TestCase):
 
     def setUp(self):

@@ -81,37 +81,28 @@ def collect_lines(parent):
     return lines
 
 
-def extract_docx_text(filepath):
-    """Extract the text of a DOCX resume as one string."""
+def load_docx(filepath):
+    """Validate before opening the document for text and link extraction."""
     check_docx_file(filepath)
-
     try:
         document = Document(filepath)
     except (PackageNotFoundError, KeyError, zipfile.BadZipFile):
         raise DocxReadError("This file is not a valid DOCX document.")
 
-    lines = []
+    return document
 
-    # Contact details are often placed in the page header.
-    for section in document.sections:
-        if section.header.is_linked_to_previous:
-            continue
-        for line in collect_lines(section.header):
-            if line not in lines:
-                lines.append(line)
 
-    lines.extend(collect_lines(document))
+def extract_docx_text(filepath):
+    """Extract plain text in the same order as source references."""
+    return "".join(raw.strip() + "\n" for raw, _ in extract_docx_located_lines(filepath))
 
-    return "\n".join(lines) + "\n" if lines else ""
 
 def extract_docx_located_lines(filepath):
-    """Yield (raw text, location) in document order, excluding repeated merged cells."""
-    check_docx_file(filepath)
-    try:
-        document = Document(filepath)
-    except (PackageNotFoundError, KeyError, zipfile.BadZipFile):
-        raise DocxReadError("This file is not a valid DOCX document.")
+    yield from iter_located_lines(load_docx(filepath))
 
+
+def iter_located_lines(document):
+    """Yield raw text and location from an already validated document."""
     def located(parent, where):
         for position, block in enumerate(iter_blocks(parent)):
             if isinstance(block, Paragraph):
