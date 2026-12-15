@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import io
 import json
 import unittest
@@ -139,7 +140,7 @@ class TestResumeAnonymizer(unittest.TestCase):
     def test_flask_analyze_and_download_blind_resume_routes(self):
         client = app.test_client()
 
-        with patch("app.extract_resume_text", return_value=SAMPLE_PII_RESUME):
+        with mock_resume_document(SAMPLE_PII_RESUME):
             analyze_resp = client.post(
                 "/analyze",
                 data={"resume": (io.BytesIO(b"%PDF-1.4 mock"), "candidate.pdf")},

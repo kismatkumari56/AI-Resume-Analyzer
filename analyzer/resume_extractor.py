@@ -4,6 +4,7 @@ This module provides one extraction entry point for supported resume formats
 while keeping the PDF, DOCX, and OCR implementations independent and reusable.
 """
 
+from contextlib import contextmanager
 import os
 import re
 import unicodedata
@@ -14,20 +15,19 @@ from difflib import SequenceMatcher
 from docx import Document
 from pypdf import PdfReader
 
-from analyzer.docx_reader import extract_docx_text as _extract_docx_via_reader, extract_docx_located_lines
+from analyzer.docx_reader import extract_docx_text as _extract_docx_via_reader, iter_located_lines, load_docx
+from analyzer.link_extractor import links_from_document
 
 _ORIGINAL_DOCUMENT = Document
 
 
-# Runs of spaces/tabs (anything except a line break) become a single space.
 _HORIZONTAL_SPACE = re.compile(r"[^\S\n]+")
-# More than one blank line between blocks is not useful in a resume.
 _MULTIPLE_BLANK_LINES = re.compile(r"\n{3,}")
-# Control characters that PDF text extraction sometimes leaves behind.
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f]")
 
 from analyzer.ocr import (
     OCRError,
+    close_page_images,
     extract_images_from_page,
     extract_ocr_from_images,
 )
@@ -53,7 +53,6 @@ def _normalize_pdf_text(text: Optional[str]) -> str:
     # in PDF text and would otherwise hide words from the analyzers.
     text = unicodedata.normalize("NFKC", text)
 
-    # PDFs use different line endings and form feeds between pages.
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
     text = _CONTROL_CHARACTERS.sub("", text)
 
@@ -65,7 +64,6 @@ def _normalize_pdf_text(text: Optional[str]) -> str:
     text = _MULTIPLE_BLANK_LINES.sub("\n\n", text)
     return text.strip()
 
-# Threshold in characters: pages with less selectable text are checked for scanned images
 MIN_PAGE_TEXT_CHARS = 30
 
 
@@ -82,61 +80,8 @@ def extract_pdf_text(
     example scanned images) fall back to OCR if enabled. Invalid or unreadable PDFs
     raise the underlying pypdf error so the caller can show a meaningful message.
     """
-    reader = (reader_class or PdfReader)(filepath)
-    pages = []
-
-    try:
-        for page in reader.pages:
-            try:
-                page_text = page.extract_text() or ""
-            except Exception:
-                # One unreadable page should not discard the rest of the resume
-                page_text = ""
-
-            cleaned = _normalize_pdf_text(page_text)
-
-            # Normal text extraction for pages with sufficient text
-            if len(cleaned) >= min_text_chars or not enable_ocr:
-                if cleaned:
-                    pages.append(cleaned)
-                continue
-
-            # Page has insufficient extractable text: check for scanned images to OCR
-            ocr_text = ""
-            try:
-                images = extract_images_from_page(page)
-                if images:
-                    ocr_text = extract_ocr_from_images(images)
-            except OCRError:
-                raise
-            except Exception:
-                ocr_text = ""
-
-            cleaned_ocr = _normalize_pdf_text(ocr_text)
-            parts = [p for p in (cleaned, cleaned_ocr) if p]
-            if parts:
-                pages.append("\n".join(parts))
-            elif cleaned:
-                pages.append(cleaned)
-
-    finally:
-        # Ensure file streams opened by PdfReader are explicitly closed
-        if hasattr(reader, "close"):
-            try:
-                reader.close()
-            except Exception:
-                pass
-        stream = getattr(reader, "stream", None)
-        if stream and hasattr(stream, "close"):
-            try:
-                stream.close()
-            except Exception:
-                pass
-
-    if not pages:
-        return ""
-
-    return "\n".join(pages) + "\n"
+    with _pdf_items(filepath, reader_class, enable_ocr, min_text_chars) as (_, items):
+        return "".join(item[2] + "\n" for item in items)
 
 
 def extract_docx_text(filepath: str) -> str:
@@ -203,6 +148,8 @@ class ExtractionResult:
 
 def _offsets(raw, normalized):
     """Map normalized characters through NFKC, whitespace folding and deletion."""
+    if raw == normalized:
+        return tuple(range(len(raw)))
     expanded = []
     positions = []
     for index, char in enumerate(raw):
@@ -237,8 +184,20 @@ def _compose_blocks(items):
     return ExtractionResult(1, "\n".join(text_parts) + ("\n" if text_parts else ""), tuple(blocks))
 
 
-def extract_pdf_structured(filepath, reader_class=None, enable_ocr=True,
-                           min_text_chars=MIN_PAGE_TEXT_CHARS):
+@dataclass(frozen=True)
+class DocumentExtraction:
+    structured: ExtractionResult
+    links: dict
+
+    @property
+    def text(self):
+        return self.structured.text
+
+
+@contextmanager
+def _pdf_items(filepath, reader_class=None, enable_ocr=True,
+               min_text_chars=MIN_PAGE_TEXT_CHARS):
+    """Keep the reader open for annotations after the single text/OCR pass."""
     reader = (reader_class or PdfReader)(filepath)
     items = []
     try:
@@ -253,6 +212,7 @@ def extract_pdf_structured(filepath, reader_class=None, enable_ocr=True,
                               {"page": page_index, "coordinates": None}, "native"))
             if len(cleaned) >= min_text_chars or not enable_ocr:
                 continue
+            images = []
             try:
                 images = extract_images_from_page(page)
                 ocr_raw = extract_ocr_from_images(images) if images else ""
@@ -260,10 +220,13 @@ def extract_pdf_structured(filepath, reader_class=None, enable_ocr=True,
                 raise
             except Exception:
                 ocr_raw = ""
+            finally:
+                close_page_images(images or ())
             ocr_clean = _normalize_pdf_text(ocr_raw)
             if ocr_clean:
                 items.append((f"pdf-p{page_index}-ocr", ocr_raw, ocr_clean,
                               {"page": page_index, "coordinates": None, "confidence": None}, "ocr"))
+        yield reader, items
     finally:
         if hasattr(reader, "close"):
             try: reader.close()
@@ -272,12 +235,21 @@ def extract_pdf_structured(filepath, reader_class=None, enable_ocr=True,
         if stream and hasattr(stream, "close"):
             try: stream.close()
             except Exception: pass
-    return _compose_blocks(items)
+
+
+def extract_pdf_structured(filepath, reader_class=None, enable_ocr=True,
+                           min_text_chars=MIN_PAGE_TEXT_CHARS):
+    with _pdf_items(filepath, reader_class, enable_ocr, min_text_chars) as (_, items):
+        return _compose_blocks(items)
 
 
 def extract_docx_structured(filepath):
+    return _docx_structured(load_docx(filepath))
+
+
+def _docx_structured(document):
     items = []
-    for index, (raw, location) in enumerate(extract_docx_located_lines(filepath), 1):
+    for index, (raw, location) in enumerate(iter_located_lines(document), 1):
         cleaned = raw.strip()
         if cleaned:
             items.append((f"docx-b{index}", raw, cleaned, location, "native"))
@@ -291,3 +263,19 @@ def extract_resume_structured(filepath):
     if extension == ".docx":
         return extract_docx_structured(filepath)
     raise UnsupportedFileFormatError("Only PDF and DOCX files are supported.")
+
+
+def extract_resume_document(filepath) -> DocumentExtraction:
+    """Return text, provenance and links without retaining any document handles."""
+    extension = os.path.splitext(filepath)[1].lower()
+    if extension == ".pdf":
+        with _pdf_items(filepath) as (reader, items):
+            result = _compose_blocks(items)
+            links = links_from_document(reader, result.text, is_pdf=True)
+    elif extension == ".docx":
+        document = load_docx(filepath)
+        result = _docx_structured(document)
+        links = links_from_document(document, result.text, is_pdf=False)
+    else:
+        raise UnsupportedFileFormatError("Only PDF and DOCX files are supported.")
+    return DocumentExtraction(result, links)

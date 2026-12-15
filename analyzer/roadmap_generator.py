@@ -42,7 +42,6 @@ def generate_roadmap(
         Structured roadmap dictionary with phases, prioritized tasks, and metrics.
     """
     breakdown = score_breakdown or {}
-    skills = found_skills or []
     ats = ats_result or {}
     kw = keyword_analysis or {}
     jm = job_match or {}
@@ -233,7 +232,7 @@ def generate_roadmap(
         )
 
     # Technical Skills count check
-    if len(skills) < 8 or breakdown.get("Technical Skills", 20) < 16:
+    if found_skills is not None and (len(found_skills) < 8 or breakdown.get("Technical Skills", 20) < 16):
         phase_2_tasks.append(
             make_task(
                 title="Categorize and Expand Technical Skills Section",
