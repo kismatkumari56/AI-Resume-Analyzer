@@ -1,5 +1,6 @@
 """Tests for embedded hyperlink extraction, URI security, and pipeline integration."""
 
+from tests.extraction_helpers import mock_resume_document
 import io
 import logging
 import os
@@ -982,11 +983,7 @@ class TestPipelineIntegrationAndBackwardCompatibility(unittest.TestCase):
     def test_flask_analyze_and_mocked_upload_compatibility(self):
         client = flask_app.app.test_client()
 
-        # Mocked extract_resume_text with non-PDF bytes (matching existing test pattern)
-        with patch(
-            "app.extract_resume_text",
-            return_value="Jane Doe\njane@example.com\nSkills: Python\nExperience: 3 years",
-        ):
+        with mock_resume_document("Jane Doe\njane@example.com\nSkills: Python\nExperience: 3 years"):
             resp = client.post(
                 "/api/analyze",
                 data={

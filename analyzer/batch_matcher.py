@@ -171,6 +171,8 @@ def compare_resume_to_roles(
             "semantically_related_skills": match_res.get("semantically_related_skills") or [],
             "missing_skills": missing,
             "required_skills": match_res.get("required_skills") or [],
+            "unclear_skills": match_res.get("unclear_skills") or [],
+            "required_skill_coverage": match_res.get("required_skill_coverage"),
             "total_required": int(match_res.get("total_required") or 0),
             "total_matching": int(match_res.get("total_matching") or 0),
             "fit_tier": _classify_fit_tier(overall_pct),
@@ -212,7 +214,7 @@ def compare_resume_to_roles(
             if item.get("required_skill")
         }
         status_map: Dict[str, str] = {}
-        for req_skill in role_entry["required_skills"]:
+        for req_skill in role_entry["required_skills"] or role_entry["unclear_skills"]:
             skill_to_roles.setdefault(req_skill, set()).add(r_name)
             req_low = req_skill.lower()
             if req_low in matched_set:
@@ -255,25 +257,28 @@ def compare_resume_to_roles(
     high_roi_skills = [
         row["skill"]
         for row in skill_matrix
-        if row["is_common"] and not row["candidate_has"]
+        if not row["candidate_has"]
+        and sum(row["skill"] in role["missing_skills"] for role in ranked_roles) >= 2
     ]
 
     best_fit_role = ranked_roles[0]
     least_upskilling_role = min(
-        ranked_roles,
+        [role for role in ranked_roles if role["total_required"]] or ranked_roles,
         key=lambda r: (r["missing_count"], -r["match_percentage"], r["role_name"].lower()),
     )
 
-    # Strategic Role Recommendations
-    strategic_recommendations: List[str] = [
-        (
-            f"Best Overall Fit: '{best_fit_role['role_name']}' ranks #1 with "
-            f"{best_fit_role['match_percentage']}% compatibility ({best_fit_role['total_matching']}/"
-            f"{best_fit_role['total_required']} required skills matched)."
-        )
+    coverage = best_fit_role["required_skill_coverage"]
+    detail = f"{coverage}% required skill coverage" if coverage is not None else "required skill coverage unavailable"
+    strategic_recommendations = [
+        f"Best Overall Fit: '{best_fit_role['role_name']}' ranks #1 with "
+        f"{best_fit_role['match_percentage']}% compatibility ({detail})."
     ]
 
-    if least_upskilling_role["missing_count"] == 0:
+    if not least_upskilling_role["total_required"]:
+        strategic_recommendations.append(
+            "No explicit requirements were identified. Confirm priorities before planning training."
+        )
+    elif least_upskilling_role["missing_count"] == 0:
         strategic_recommendations.append(
             f"Least Upskilling Effort: You already satisfy all extracted skill requirements for "
             f"'{least_upskilling_role['role_name']}'."

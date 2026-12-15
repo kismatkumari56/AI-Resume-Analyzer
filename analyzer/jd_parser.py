@@ -3,6 +3,7 @@
 Parses raw, unstructured job descriptions into clean structured fields:
 - required_skills (Must-Have)
 - preferred_skills (Nice-to-Have)
+- optional_skills and unclear_skills
 - min_experience_years
 - education_requirements
 - seniority_level
@@ -11,8 +12,12 @@ Filters out company EEO/benefits boilerplate and handles varied formatting
 (sectioned lists, inline sentences, bulleted lists, and mixed prose).
 """
 
+from __future__ import annotations
+
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any
+
+from analyzer.skills_extractor import extract_skills
 
 # Weighting constants used for weighted match scoring
 REQUIRED_SKILL_WEIGHT = 2.0
@@ -39,7 +44,7 @@ PREFERRED_HEADING_RE = re.compile(
     r"^(?:preferred(?:\s+qualifications|\s+skills|\s+requirements)?|"
     r"nice[- ]to[- ]have(?:\s+skills|\s+qualifications)?|"
     r"bonus(?:\s+skills|\s+points|\s+qualifications)?|"
-    r"good[- ]to[- ]have|desirable(?:\s+skills)?|optional(?:\s+skills)?|"
+    r"good[- ]to[- ]have|desirable(?:\s+skills)?|"
     r"additional\s+(?:skills|qualifications)|what\s+sets\s+you\s+apart|"
     r"plus(?:es)?|preferred\s+experience)$",
     re.IGNORECASE,
@@ -50,14 +55,13 @@ REQUIRED_HEADING_RE = re.compile(
     r"minimum\s+qualifications|basic\s+qualifications|core\s+requirements|"
     r"must[- ]have(?:\s+skills|\s+requirements)?|requirements|"
     r"essential\s+(?:skills|qualifications)|key\s+requirements|"
-    r"qualifications|skills\s+required|what\s+you\s+bring|who\s+you\s+are|"
-    r"technical\s+skills|skills|your\s+background)$",
+    r"skills\s+required|mandatory(?:\s+skills)?|must[- ]haves?)$",
     re.IGNORECASE,
 )
 
 # Inline sentence / clause cues when no section header governs the line
 INLINE_PREFERRED_RE = re.compile(
-    r"\b(?:nice[- ]to[- ]have|preferred|preferably|bonus|optional|"
+    r"\b(?:nice[- ]to[- ]have|preferred|preferably|bonus|"
     r"good[- ]to[- ]have|desirable|ideal(?:ly)?|"
     r"is\s+a\s+(?:big\s+)?plus|would\s+be\s+a\s+plus|considered\s+an?\s+advantage|"
     r"familiarity\s+with|exposure\s+to)\b",
@@ -65,12 +69,18 @@ INLINE_PREFERRED_RE = re.compile(
 )
 
 INLINE_REQUIRED_RE = re.compile(
-    r"\b(?:must[- ]have|required|mandatory|essential|"
-    r"(?:strong\s+)?proficiency\s+in|expertise\s+in|"
-    r"minimum\s+\d+|at\s+least\s+\d+|proven\s+experience\s+(?:in|with)|"
-    r"hands-on\s+experience\s+(?:in|with)|seeking\s+.*proficient\s+in)\b",
+    r"\b(?:must(?:[- ]have)?|required|mandatory|essential|requires?|needs?|requirements?)\b",
     re.IGNORECASE,
 )
+OPTIONAL_RE = re.compile(
+    r"\b(?:optional|not\s+(?:strictly\s+)?required|not\s+mandatory)\b", re.IGNORECASE
+)
+NEUTRAL_HEADING_RE = re.compile(
+    r"^(?:technical skills|skills|qualifications|responsibilities|tech stack|"
+    r"your background|what you bring|who you are|tools|role description)$",
+    re.IGNORECASE,
+)
+
 
 # Experience years extraction patterns
 EXP_RANGE_RE = re.compile(
@@ -88,10 +98,22 @@ EXP_BOILERPLATE_GUARD_RE = re.compile(
 
 # Education patterns -> canonical label
 EDUCATION_PATTERNS = [
-    (re.compile(r"\b(?:b\.?tech|b\.?e\.?|b\.?s\.?|b\.?sc|b\.?a\.?|bachelor'?s?(?:\s+degree)?)\b", re.IGNORECASE), "Bachelor's Degree"),
-    (re.compile(r"\b(?:m\.?tech|m\.?s\.?|m\.?sc|mba|master'?s?(?:\s+degree)?)\b", re.IGNORECASE), "Master's Degree"),
+    (
+        re.compile(
+            r"\b(?:b\.?tech|b\.?e\.?|b\.?s\.?|b\.?sc|b\.?a\.?|bachelor'?s?(?:\s+degree)?)\b",
+            re.IGNORECASE,
+        ),
+        "Bachelor's Degree",
+    ),
+    (
+        re.compile(r"\b(?:m\.?tech|m\.?s\.?|m\.?sc|mba|master'?s?(?:\s+degree)?)\b", re.IGNORECASE),
+        "Master's Degree",
+    ),
     (re.compile(r"\b(?:ph\.?d\.?|doctorate)\b", re.IGNORECASE), "Ph.D. / Doctorate"),
-    (re.compile(r"\b(?:associate'?s?\s+degree|diploma)\b", re.IGNORECASE), "Associate's Degree / Diploma"),
+    (
+        re.compile(r"\b(?:associate'?s?\s+degree|diploma)\b", re.IGNORECASE),
+        "Associate's Degree / Diploma",
+    ),
 ]
 
 EDUCATION_FIELD_RE = re.compile(
@@ -103,34 +125,27 @@ EDUCATION_FIELD_RE = re.compile(
 
 # Seniority patterns
 SENIORITY_PATTERNS = [
-    (re.compile(r"\b(?:principal|staff\s+engineer|distinguished|architect)\b", re.IGNORECASE), "Principal / Architect"),
-    (re.compile(r"\b(?:tech\s+lead|team\s+lead|engineering\s+manager|lead\s+(?:developer|engineer|scientist))\b", re.IGNORECASE), "Lead / Manager"),
+    (
+        re.compile(r"\b(?:principal|staff\s+engineer|distinguished|architect)\b", re.IGNORECASE),
+        "Principal / Architect",
+    ),
+    (
+        re.compile(
+            r"\b(?:tech\s+lead|team\s+lead|engineering\s+manager|lead\s+(?:developer|engineer|scientist))\b",
+            re.IGNORECASE,
+        ),
+        "Lead / Manager",
+    ),
     (re.compile(r"\b(?:senior|sr\.?)\b", re.IGNORECASE), "Senior"),
     (re.compile(r"\b(?:mid[- ]level|intermediate)\b", re.IGNORECASE), "Mid-Level"),
-    (re.compile(r"\b(?:intern(?:ship)?|entry[- ]level|junior|jr\.?|fresher|new\s+grad(?:uate)?|graduate\s+engineer)\b", re.IGNORECASE), "Entry-Level / Junior"),
+    (
+        re.compile(
+            r"\b(?:intern(?:ship)?|entry[- ]level|junior|jr\.?|fresher|new\s+grad(?:uate)?|graduate\s+engineer)\b",
+            re.IGNORECASE,
+        ),
+        "Entry-Level / Junior",
+    ),
 ]
-
-
-def _extract_skills_from_fragment(text: str) -> List[str]:
-    """Extract canonical skills from a JD line or clause."""
-    if not text or not text.strip():
-        return []
-    from analyzer.job_matcher import JOB_SKILLS, SKILL_ALIASES
-
-    text_lower = text.lower()
-    found: Set[str] = set()
-
-    for skill in JOB_SKILLS:
-        pattern = r"(?<![\w#+])" + re.escape(skill.lower()) + r"(?![\w#+])"
-        if re.search(pattern, text_lower):
-            found.add(skill)
-
-    for alias, canonical_name in SKILL_ALIASES.items():
-        pattern = r"(?<![\w#+])" + re.escape(alias) + r"(?![\w#+])"
-        if re.search(pattern, text_lower):
-            found.add(canonical_name)
-
-    return sorted(found, key=lambda s: s.lower())
 
 
 def _clean_heading_candidate(line: str) -> str:
@@ -138,20 +153,88 @@ def _clean_heading_candidate(line: str) -> str:
     return re.sub(r"\s+", " ", cleaned)
 
 
-def _split_inline_clauses(line: str) -> List[str]:
-    """Split a line on sentence boundaries or semicolon/colon clauses when mixing must/preferred cues."""
-    # Split on sentence end ('. ') or ';' so inline "Python required. Docker is a plus." separates cleanly
-    parts = re.split(r"(?<=[.;])\s+", line.strip())
-    return [p.strip() for p in parts if p.strip()]
+def _heading_level(label):
+    if BOILERPLATE_HEADING_RE.fullmatch(label):
+        return "boilerplate"
+    if re.fullmatch(r"optional(?: skills| requirements| qualifications)?", label, re.IGNORECASE):
+        return "optional"
+    if PREFERRED_HEADING_RE.fullmatch(label):
+        return "preferred"
+    if REQUIRED_HEADING_RE.fullmatch(label):
+        return "required"
+    if NEUTRAL_HEADING_RE.fullmatch(label):
+        return "unclear"
+    return None
 
 
-def _extract_min_experience_years(lines: List[str], section_tags: List[str]) -> Optional[int]:
+_CLAUSE_BOUNDARY = re.compile(r",\s*|\s+(?:but|while|and)\s+", re.IGNORECASE)
+_CUE = re.compile(
+    r"\b(?:required|preferred|optional|nice[- ]to[- ]have|must[- ]have|mandatory|essential)\b",
+    re.IGNORECASE,
+)
+
+
+def _clauses(sentence):
+    """Split label changes without breaking lists such as 'Excel and SQL are required'."""
+    start = 0
+    for boundary in _CLAUSE_BOUNDARY.finditer(sentence):
+        tail = sentence[boundary.end() : boundary.end() + 80]
+        cue = _CUE.search(tail)
+        if not cue:
+            continue
+        before = tail[: cue.start()]
+        if re.search(r"[,;:]|\b(?:and|but|while)\b", before, re.IGNORECASE):
+            continue
+        if (
+            not before
+            or before.rstrip().endswith("(")
+            or _CUE.search(sentence, start, boundary.start())
+        ):
+            yield sentence[start : boundary.start()]
+            start = boundary.end()
+    yield sentence[start:]
+
+
+def _mentions(line, section):
+    """Scope inline labels to their clause, keeping comma-separated lists together."""
+    for sentence in re.split(r";|(?<=[.!?])\s+", line):
+        level = section
+        for clause in _clauses(sentence):
+            label, colon, content = clause.partition(":")
+            prefix = _heading_level(_clean_heading_candidate(label)) if colon else None
+            if prefix:
+                level = prefix
+                clause = content
+            if level == "boilerplate":
+                continue
+            if OPTIONAL_RE.search(clause):
+                kind = "optional"
+                clause = OPTIONAL_RE.sub(" ", clause)
+            elif INLINE_PREFERRED_RE.search(clause):
+                kind = "preferred"
+                clause = INLINE_PREFERRED_RE.sub(" ", clause)
+            elif INLINE_REQUIRED_RE.search(clause):
+                kind = "required"
+                clause = INLINE_REQUIRED_RE.sub(" ", clause)
+            else:
+                kind = level
+            # Remove linking verbs so context-sensitive terms like Excel remain list items.
+            clause = re.sub(r"\(\s*\)", "", clause)
+            fragment = re.sub(r"\s+(?:is|are)\s*(?=[.,;!)]|$)", "", clause, flags=re.IGNORECASE)
+            yield kind, extract_skills(fragment.strip())
+
+
+def _extract_min_experience_years(lines: list[str], section_tags: list[str]) -> int | None:
     """Extract minimum required years of experience, ignoring preferred/company boilerplate."""
-    req_years: List[int] = []
-    other_years: List[int] = []
+    req_years: list[int] = []
+    other_years: list[int] = []
 
     for line, sec_tag in zip(lines, section_tags):
-        if sec_tag == "boilerplate" or BOILERPLATE_LINE_RE.search(line) or EXP_BOILERPLATE_GUARD_RE.search(line):
+        if (
+            sec_tag == "boilerplate"
+            or BOILERPLATE_LINE_RE.search(line)
+            or EXP_BOILERPLATE_GUARD_RE.search(line)
+        ):
             continue
         if not re.search(r"\b(?:years?|yrs?)\b", line, re.IGNORECASE):
             continue
@@ -159,8 +242,15 @@ def _extract_min_experience_years(lines: List[str], section_tags: List[str]) -> 
         is_pref_line = sec_tag == "preferred" or bool(INLINE_PREFERRED_RE.search(line))
         for m in EXP_RANGE_RE.finditer(line):
             # Ensure matched phrase mentions experience, years with tool/role, not unrelated ages/terms
-            snippet = line[max(0, m.start() - 25):min(len(line), m.end() + 30)]
-            if re.search(r"\b(?:experience|exp|working|developing|building|engineering|in\s+[A-Za-z]|with\s+[A-Za-z])\b", snippet, re.IGNORECASE) or sec_tag == "required":
+            snippet = line[max(0, m.start() - 25) : min(len(line), m.end() + 30)]
+            if (
+                re.search(
+                    r"\b(?:experience|exp|working|developing|building|engineering|in\s+[A-Za-z]|with\s+[A-Za-z])\b",
+                    snippet,
+                    re.IGNORECASE,
+                )
+                or sec_tag == "required"
+            ):
                 val = int(m.group(1))
                 if 0 <= val <= 25:
                     if is_pref_line:
@@ -175,15 +265,17 @@ def _extract_min_experience_years(lines: List[str], section_tags: List[str]) -> 
 
     # Check entry-level / fresher markers when no explicit year count was found
     joined = " ".join(l for l, s in zip(lines, section_tags) if s != "boilerplate")
-    if re.search(r"\b(?:entry[- ]level|fresher|new\s+grad|0\s*[-–]\s*\d+\s*years?)\b", joined, re.IGNORECASE):
+    if re.search(
+        r"\b(?:entry[- ]level|fresher|new\s+grad|0\s*[-–]\s*\d+\s*years?)\b", joined, re.IGNORECASE
+    ):
         return 0
     return None
 
 
-def _extract_education_requirements(lines: List[str], section_tags: List[str]) -> List[str]:
+def _extract_education_requirements(lines: list[str], section_tags: list[str]) -> list[str]:
     """Extract normalized education requirements (degree level + field of study)."""
-    found: List[str] = []
-    seen: Set[str] = set()
+    found: list[str] = []
+    seen: set[str] = set()
 
     for line, sec_tag in zip(lines, section_tags):
         if sec_tag == "boilerplate" or BOILERPLATE_LINE_RE.search(line):
@@ -205,7 +297,7 @@ def _extract_education_requirements(lines: List[str], section_tags: List[str]) -
     return found
 
 
-def _infer_seniority_level(text: str, min_years: Optional[int]) -> str:
+def _infer_seniority_level(text: str, min_years: int | None) -> str:
     """Infer target role seniority level from job title/requirements and experience years."""
     head_lines = "\n".join(text.splitlines()[:5])
     for pattern, label in SENIORITY_PATTERNS:
@@ -226,118 +318,49 @@ def _infer_seniority_level(text: str, min_years: Optional[int]) -> str:
     return "Unspecified"
 
 
-def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
-    """Parse raw job description text into structured must-have vs nice-to-have requirements.
-
-    Returns:
-        Dictionary containing:
-        - required_skills: sorted list of canonical must-have skills
-        - preferred_skills: sorted list of canonical nice-to-have skills
-        - all_skills: sorted union of required_skills and preferred_skills
-        - min_experience_years: int or None
-        - education_requirements: list of degree requirement strings
-        - seniority_level: inferred seniority classification
-        - has_explicit_distinction: bool indicating whether preferred/must-have cues were found
-    """
+def parse_job_description(jd_text: str | None) -> dict[str, Any]:
+    """Group canonical skills by explicit cues. Unlabelled mentions remain unclear."""
     raw = (jd_text or "").strip()
-    if not raw:
-        return {
-            "required_skills": [],
-            "preferred_skills": [],
-            "all_skills": [],
-            "min_experience_years": None,
-            "education_requirements": [],
-            "seniority_level": "Unspecified",
-            "has_explicit_distinction": False,
-        }
-
-    lines = [l.strip() for l in raw.splitlines() if l.strip()]
-    section_tags: List[str] = []
-    current_section = "required"  # default baseline for unlabeled JD sections
-
-    required_set: Set[str] = set()
-    preferred_set: Set[str] = set()
-    saw_explicit_preferred = False
-
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    section_tags = []
+    current_section = "unclear"
+    groups = {name: set() for name in ("required", "preferred", "optional", "unclear")}
     for line in lines:
-        heading_clean = _clean_heading_candidate(line)
-        # Check if line is a short standalone section heading
-        if 2 <= len(heading_clean) <= 45 and not heading_clean.endswith("."):
-            if BOILERPLATE_HEADING_RE.match(heading_clean):
-                current_section = "boilerplate"
-                section_tags.append(current_section)
-                continue
-            if PREFERRED_HEADING_RE.match(heading_clean):
-                current_section = "preferred"
-                saw_explicit_preferred = True
-                section_tags.append(current_section)
-                continue
-            if REQUIRED_HEADING_RE.match(heading_clean):
-                current_section = "required"
-                section_tags.append(current_section)
-                continue
-
-        # Handle inline prefix headings like "Nice to have: Docker, Kubernetes" or "Required: Python, SQL"
-        prefix_match = re.match(r"^([A-Za-z \-]{3,35})\s*:\s*(.+)$", line)
-        if prefix_match:
-            prefix_label = _clean_heading_candidate(prefix_match.group(1))
-            rest_text = prefix_match.group(2)
-            if BOILERPLATE_HEADING_RE.match(prefix_label):
-                section_tags.append("boilerplate")
-                continue
-            if PREFERRED_HEADING_RE.match(prefix_label):
-                saw_explicit_preferred = True
-                section_tags.append("preferred")
-                preferred_set.update(_extract_skills_from_fragment(rest_text))
-                continue
-            if REQUIRED_HEADING_RE.match(prefix_label):
-                section_tags.append("required")
-                required_set.update(_extract_skills_from_fragment(rest_text))
-                continue
-
-        if current_section == "boilerplate" or BOILERPLATE_LINE_RE.search(line):
-            section_tags.append("boilerplate")
+        heading = _heading_level(_clean_heading_candidate(line))
+        if not heading and line.endswith(":"):
+            heading = "unclear"
+        if heading:
+            current_section = heading
+            section_tags.append(heading)
             continue
+        label, colon, _ = line.partition(":")
+        prefix = _heading_level(_clean_heading_candidate(label)) if colon else None
+        tag = prefix or current_section
+        if BOILERPLATE_LINE_RE.search(line):
+            tag = "boilerplate"
+        section_tags.append(tag)
+        if tag == "boilerplate":
+            continue
+        for level, skills in _mentions(line, current_section):
+            groups[level].update(skills)
 
-        section_tags.append(current_section)
-
-        # Evaluate clauses within the line for inline preferred vs required cues
-        for clause in _split_inline_clauses(line):
-            clause_skills = _extract_skills_from_fragment(clause)
-            if not clause_skills:
-                continue
-
-            has_pref_cue = bool(INLINE_PREFERRED_RE.search(clause))
-            has_req_cue = bool(INLINE_REQUIRED_RE.search(clause))
-
-            if has_pref_cue and not has_req_cue:
-                saw_explicit_preferred = True
-                preferred_set.update(clause_skills)
-            elif current_section == "preferred" and not has_req_cue:
-                preferred_set.update(clause_skills)
-            else:
-                required_set.update(clause_skills)
-
-    # Required skills always take precedence over preferred duplicates
-    preferred_only = preferred_set - required_set
-
-    required_skills = sorted(required_set, key=lambda s: s.lower())
-    preferred_skills = sorted(preferred_only, key=lambda s: s.lower())
-    all_skills = sorted(required_set | preferred_only, key=lambda s: s.lower())
+    # A repeated alias contributes to one category only, with explicit requirements first.
+    seen = set()
+    classified = {}
+    for level, skills in groups.items():
+        classified[level + "_skills"] = sorted(skills - seen, key=str.casefold)
+        seen.update(skills)
 
     min_experience_years = _extract_min_experience_years(lines, section_tags)
     education_requirements = _extract_education_requirements(lines, section_tags)
-    non_boilerplate_text = "\n".join(
-        l for l, tag in zip(lines, section_tags) if tag != "boilerplate"
-    )
+    non_boilerplate_text = "\n".join(l for l, tag in zip(lines, section_tags) if tag != "boilerplate")
     seniority_level = _infer_seniority_level(non_boilerplate_text or raw, min_experience_years)
 
     return {
-        "required_skills": required_skills,
-        "preferred_skills": preferred_skills,
-        "all_skills": all_skills,
+        **classified,
+        "all_skills": sorted(seen, key=str.casefold),
         "min_experience_years": min_experience_years,
         "education_requirements": education_requirements,
         "seniority_level": seniority_level,
-        "has_explicit_distinction": saw_explicit_preferred,
+        "has_explicit_distinction": any(groups[key] for key in ("required", "preferred", "optional")),
     }

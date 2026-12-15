@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import io
 import json
 import unittest
@@ -162,7 +163,7 @@ class TestMultiRolePortfolioMatcher(unittest.TestCase):
         self.assertIn(b"Multi-Role Portfolio Matcher", home_resp.data)
         self.assertIn(b"target_role_jds[]", home_resp.data)
 
-        with patch("app.extract_resume_text", return_value=CANDIDATE_RESUME):
+        with mock_resume_document(CANDIDATE_RESUME):
             resp = client.post(
                 "/analyze",
                 data={
