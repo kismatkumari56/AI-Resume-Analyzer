@@ -25,20 +25,18 @@ from analyzer.skill_dictionary import (
 from analyzer.skill_taxonomy import (
     are_equivalent,
     expand_related_skills,
-    normalize_skill,
 )
 
-SKILL_CATEGORIES = {
 # Built-in fallback skills organized by category
 DEFAULT_SKILL_CATEGORIES = {
     "Programming Languages": {
-        "Python": ["python3"],
+        "Python": ["python3", "py"],
         "Java": [],
         "C++": ["cpp"],
         "C": ["c programming", "c language"],
         "C#": ["csharp", "c sharp"],
         "JavaScript": ["js", "ecmascript", "es6"],
-        "TypeScript": [],
+        "TypeScript": ["ts"],
         "Go": ["golang"],
         "Rust": [],
         "PHP": [],
@@ -51,6 +49,8 @@ DEFAULT_SKILL_CATEGORIES = {
     "Web Development": {
         "HTML": ["html5"],
         "CSS": ["css3"],
+        "React Native": [],
+        "Flutter": [],
         "React": ["react.js", "reactjs", "react js"],
         "Angular": ["angularjs", "angular.js", "angular js"],
         "Vue": ["vue.js", "vuejs", "vue js"],
@@ -68,7 +68,7 @@ DEFAULT_SKILL_CATEGORIES = {
     "Databases": {
         "SQL": ["plsql"],
         "MySQL": [],
-        "PostgreSQL": ["postgres", "postgre sql"],
+        "PostgreSQL": ["postgres", "postgre sql", "psql"],
         "MongoDB": ["mongo", "mongo db"],
         "Redis": [],
         "SQLite": [],
@@ -82,11 +82,13 @@ DEFAULT_SKILL_CATEGORIES = {
         "GCP": ["google cloud platform"],
         "Google Cloud": [],
         "Docker": [],
-        "Kubernetes": ["k8s"],
+        "Firebase": [],
+        "Jenkins": [],
+        "Kubernetes": ["k8s", "kube"],
         "Git": [],
         "GitHub": [],
         "GitLab": [],
-        "CI/CD": ["cicd", "ci cd", "continuous integration"],
+        "CI/CD": ["cicd", "ci cd", "continuous integration", "github actions"],
         "Linux": [],
         "Terraform": [],
     },
@@ -100,8 +102,8 @@ DEFAULT_SKILL_CATEGORIES = {
         "Pandas": [],
         "NumPy": [],
         "Matplotlib": [],
-        "TensorFlow": [],
-        "PyTorch": [],
+        "TensorFlow": ["tf"],
+        "PyTorch": ["torch"],
         "Keras": [],
         "Scikit-Learn": ["sklearn"],
         "OpenCV": [],
@@ -115,7 +117,7 @@ DEFAULT_SKILL_CATEGORIES = {
         "Selenium": [],
     },
     "Core Concepts": {
-        "REST API": ["rest apis", "restful api", "restful apis", "restful"],
+        "REST API": ["rest apis", "restful api", "restful apis", "restful", "rest"],
         "GraphQL": [],
         "Data Structures": ["data structure", "dsa"],
         "Algorithms": ["algorithm"],
@@ -155,18 +157,18 @@ def get_skill_dictionary_manager() -> SkillDictionaryManager:
 
 def reload_skills_dictionary() -> None:
     """Explicitly reload skills from disk and refresh cached globals."""
-    global SKILL_CATEGORIES, SKILLS, _SKILL_PATTERNS
     _MANAGER.reload()
-    SKILL_CATEGORIES = _MANAGER.get_categories()
-    SKILLS = _MANAGER.get_skills()
-    _SKILL_PATTERNS = _MANAGER.get_patterns()
 
 
-def extract_skills(resume_text, expand_hierarchy=False):
+def normalize_skill(skill: str) -> str:
+    return _MANAGER.resolve_skill(skill)
+
+
 def extract_skills(
     resume_text: Optional[str],
     custom_dictionary: Optional[Any] = None,
-    dictionary_path: Optional[str] = None
+    dictionary_path: Optional[str] = None,
+    *, expand_hierarchy: bool = False,
 ) -> List[str]:
     """Return the canonical names of the skills found in the resume text.
 
@@ -178,7 +180,8 @@ def extract_skills(
     file modifications or custom dictionary specifications.
     """
     dict_source = dictionary_path or custom_dictionary
-    return _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    skills = _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    return expand_related_skills(skills) if expand_hierarchy else skills
 
 
 def get_suggestions(found_skills):

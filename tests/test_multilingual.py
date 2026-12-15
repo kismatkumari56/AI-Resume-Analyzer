@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import io
 import unittest
 from unittest.mock import MagicMock, patch
@@ -219,7 +220,7 @@ class TestMultilingualPipeline(unittest.TestCase):
             (SPANISH_RESUME, b"Language: Spanish", b"Machine Learning"),
             (HINDI_RESUME, b"Language: Hindi", b"Python"),
         ]:
-            with patch("app.extract_resume_text", return_value=sample_text):
+            with mock_resume_document(sample_text):
                 response = client.post(
                     "/analyze",
                     data={
