@@ -2,6 +2,7 @@
 from unittest.mock import MagicMock, patch
 from docx import Document
 from analyzer.resume_extractor import extract_pdf_structured, extract_docx_structured, extract_pdf_text
+from analyzer.resume_extractor import extract_resume_document, OCRError
 from analyzer.section_detector import section_evidence_references
 
 
@@ -47,3 +48,49 @@ def test_empty_and_native_pdf_wrapper_stays_compatible():
     page = MagicMock(); page.extract_text.return_value = 'Page one'
     reader = MagicMock(); reader.pages = [page]
     assert extract_pdf_structured('fake.pdf', reader_class=lambda _: reader, enable_ocr=False).text == extract_pdf_text('fake.pdf', reader_class=lambda _: reader, enable_ocr=False)
+
+
+def test_document_reads_each_page_once_and_preserves_links():
+    pages = [MagicMock() for _ in range(3)]
+    url = "https://github.com/example"
+    pages[0].get.return_value = [{"/Subtype": "/Link", "/A": {"/URI": url}}]
+    for page, raw in zip(pages, ["Native experience with Python and Flask", "Title", ""]):
+        page.extract_text.return_value = raw
+    with patch("analyzer.resume_extractor.PdfReader") as opened, \
+            patch("analyzer.resume_extractor.extract_images_from_page",
+                  side_effect=[[MagicMock()], [MagicMock()]]) as images, \
+            patch("analyzer.resume_extractor.extract_ocr_from_images",
+                  side_effect=["SKILLS", "Python"]) as ocr:
+        opened.return_value.pages = pages
+        result = extract_resume_document("example.pdf")
+    opened.assert_called_once_with("example.pdf")
+    opened.return_value.close.assert_called_once()
+    for page in pages:
+        page.extract_text.assert_called_once()
+    assert images.call_count == ocr.call_count == 2
+    assert result.links["github_urls"] == [url]
+    assert result.text == "Native experience with Python and Flask\nTitle\nSKILLS\nPython\n"
+    assert [b.id for b in result.structured.blocks] == [
+        "pdf-p1-native", "pdf-p2-native", "pdf-p2-ocr", "pdf-p3-ocr"]
+    for block in result.structured.blocks:
+        assert result.text[block.start:block.end] == block.text
+
+
+def test_ocr_failure_releases_images_and_reader_without_retry():
+    image = MagicMock()
+    with patch("analyzer.resume_extractor.PdfReader") as opened, \
+            patch("analyzer.resume_extractor.extract_images_from_page", return_value=[image]), \
+            patch("analyzer.resume_extractor.extract_ocr_from_images",
+                  side_effect=OCRError("unavailable")) as ocr:
+        page = MagicMock()
+        page.extract_text.return_value = ""
+        opened.return_value.pages = [page]
+        try:
+            extract_resume_document("example.pdf")
+        except OCRError:
+            pass
+        else:
+            raise AssertionError("OCR error was swallowed")
+    ocr.assert_called_once()
+    image.close.assert_called_once()
+    opened.return_value.close.assert_called_once()

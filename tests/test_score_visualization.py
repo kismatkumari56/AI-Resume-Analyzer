@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import io
 import os
 import re
@@ -74,8 +75,8 @@ class ScoreRingTests(unittest.TestCase):
             "word_count": 120,
         }
 
-        with patch("app.extract_resume_text", return_value=SAMPLE_RESUME), \
-                patch("app.calculate_resume_score", return_value=score_data):
+        with mock_resume_document(SAMPLE_RESUME), \
+                patch("analyzer.analysis_pipeline.calculate_resume_score", return_value=score_data):
             return self.upload()
 
     @staticmethod
@@ -157,7 +158,7 @@ class ScoreRingTests(unittest.TestCase):
     def test_page_shows_the_real_score_of_the_resume(self):
         real_score = calculate_resume_score(SAMPLE_RESUME)["score"]
 
-        with patch("app.extract_resume_text", return_value=SAMPLE_RESUME):
+        with mock_resume_document(SAMPLE_RESUME):
             ring = self.read_ring(self.upload())
 
         self.assertEqual(ring["number"], str(real_score))

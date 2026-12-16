@@ -340,20 +340,18 @@ def match_resume_to_job(
             **semantic_kwargs,
         )
     except Exception as exc:
-        logger.warning("Error running semantic matching: %s", exc)
+        logger.warning("Semantic matching failed (%s)", type(exc).__name__)
         semantic_result = {
             "semantic_similarity": None,
             "section_similarities": {},
             "semantically_related_skills": [],
             "status": "error",
-            "error_message": str(exc),
         }
 
     semantically_related = semantic_result.get("semantically_related_skills") or []
     section_similarities = semantic_result.get("section_similarities") or {}
     semantic_sim = semantic_result.get("semantic_similarity")
     semantic_status = semantic_result.get("status", "unavailable")
-    semantic_error = semantic_result.get("error_message")
 
     # Filter out semantically related skills from missing list
     related_req_names = {r["required_skill"].lower() for r in semantically_related}
@@ -464,8 +462,7 @@ def match_resume_to_job(
 
         if semantic_status == "error":
             explanation_parts.append(
-                f"Note: Semantic NLP analysis encountered an error ({semantic_error}); "
-                "reverted to keyword-only matching."
+                "Semantic matching is unavailable. This result uses keyword-only matching."
             )
 
         explanation_parts.append(HIRING_DISCLAIMER)

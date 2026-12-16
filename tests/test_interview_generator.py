@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import io
 import unittest
 from unittest.mock import patch
@@ -139,7 +140,7 @@ class TestInterviewQuestionGenerator(unittest.TestCase):
 
     def test_flask_analyze_renders_interactive_accordion_ui(self):
         client = app.test_client()
-        with patch("app.extract_resume_text", return_value=JUNIOR_RESUME):
+        with mock_resume_document(JUNIOR_RESUME):
             response = client.post(
                 "/analyze",
                 data={

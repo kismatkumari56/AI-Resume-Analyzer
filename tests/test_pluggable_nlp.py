@@ -7,6 +7,7 @@ Acceptance criteria tested:
 - Existing analysis functionality remains available across all providers.
 """
 
+from tests.extraction_helpers import mock_resume_document
 import io
 import unittest
 from unittest.mock import MagicMock, patch
@@ -220,7 +221,7 @@ class TestPluggableNLPArchitecture(unittest.TestCase):
                 b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n185\n%%EOF\n"
             )
 
-            with patch("app.extract_resume_text", return_value="Jane Doe\nSkills: Python, SQL\nExperience: Built APIs"):
+            with mock_resume_document("Jane Doe\nSkills: Python, SQL\nExperience: Built APIs"):
                 response = client.post(
                     "/analyze",
                     data={
