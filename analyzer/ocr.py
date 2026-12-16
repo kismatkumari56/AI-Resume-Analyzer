@@ -5,6 +5,7 @@ from the page, and uses Tesseract OCR (via pytesseract) to extract readable text
 Provides clear and understandable error handling for OCR failures.
 """
 
+from contextlib import suppress
 import io
 import os
 import shutil
@@ -30,7 +31,6 @@ def is_tesseract_available() -> bool:
     if shutil.which(cmd) or (os.path.isabs(cmd) and os.path.isfile(cmd)):
         return True
 
-    # Check common default locations on Windows
     fallbacks = [
         os.environ.get("TESSERACT_CMD"),
         r"C:\Program Files\Tesseract-OCR\tesseract.exe",
@@ -58,7 +58,6 @@ def extract_text_from_image(image: Any) -> str:
             "Please install pytesseract and Tesseract-OCR to analyze scanned PDF resumes."
         )
 
-    # Ensure tesseract binary path is configured if in standard locations
     is_tesseract_available()
 
     try:
@@ -80,6 +79,13 @@ def extract_text_from_image(image: Any) -> str:
         raise
     except Exception as err:
         raise OCRError(f"OCR processing failed: {str(err)}")
+
+
+def close_page_images(images):
+    """Release decoded images even on partial extraction or OCR failure."""
+    for image in images:
+        with suppress(Exception):
+            image.close()
 
 
 def extract_images_from_page(page: Any) -> List[Image.Image]:
@@ -105,9 +111,12 @@ def extract_images_from_page(page: Any) -> List[Image.Image]:
                     height = getattr(img, "height", 100)
                     if width >= 50 and height >= 50:
                         images.append(img)
+                    else:
+                        close_page_images([img])
             except Exception:
                 continue
     except Exception:
+        close_page_images(images)
         return []
 
     return images
@@ -126,4 +135,7 @@ def extract_ocr_from_images(images: List[Image.Image]) -> str:
 def extract_text_from_scanned_page(page: Any) -> str:
     """Extract text from all scanned images on a single PDF page."""
     images = extract_images_from_page(page)
-    return extract_ocr_from_images(images)
+    try:
+        return extract_ocr_from_images(images)
+    finally:
+        close_page_images(images)

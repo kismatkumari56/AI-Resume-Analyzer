@@ -110,7 +110,7 @@ class TestAppPipelineIntegration(unittest.TestCase):
         self.assertEqual(data["status"], "error")
         self.assertEqual(data["code"], "INVALID_DOCX_FILE")
 
-    @patch("app.extract_resume_text", side_effect=OCRError("Tesseract OCR not available"))
+    @patch("app.extract_resume_document", side_effect=OCRError("Tesseract OCR not available"))
     def test_api_ocr_error_returns_422_json_error(self, _mock_extract):
         """OCRError must route through format_error_response with 422 JSON for API clients."""
         resp = self.client.post(

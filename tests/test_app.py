@@ -1,3 +1,4 @@
+from tests.extraction_helpers import mock_resume_document
 import io
 import os
 import tempfile
@@ -59,7 +60,7 @@ class FlaskWorkflowTests(unittest.TestCase):
         self.assertIn(b"Only PDF and DOCX files are allowed.", response.data)
         self.assert_upload_directory_empty()
 
-    @patch("app.extract_resume_text", return_value="Skills\nPython")
+    @mock_resume_document("Skills\nPython")
     def test_pdf_upload_uses_dispatcher_and_cleans_up(self, extract_resume):
         response = self.client.post(
             "/analyze",
@@ -72,7 +73,7 @@ class FlaskWorkflowTests(unittest.TestCase):
         extract_resume.assert_called_once()
         self.assert_upload_directory_empty()
 
-    @patch("app.extract_resume_text", return_value="Skills\nPython")
+    @mock_resume_document("Skills\nPython")
     def test_docx_upload_uses_dispatcher_and_cleans_up(self, extract_resume):
         response = self.client.post(
             "/analyze",

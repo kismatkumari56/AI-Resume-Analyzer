@@ -2,8 +2,7 @@
 
 from analyzer.duplicate_detector import detect_duplicates
 from analyzer.job_matcher import canonical_job_skill, match_resume_to_job
-from analyzer.link_extractor import extract_resume_links
-from analyzer.resume_extractor import extract_resume_structured
+from analyzer.resume_extractor import extract_resume_document
 from analyzer.resume_scorer import calculate_resume_score
 from analyzer.section_detector import extract_sections
 from analyzer.skills_extractor import (
@@ -25,14 +24,13 @@ def _location_label(location):
 
 def analyze_version(filepath, job_description, version):
     """Analyze one version and resolve findings to excerpts."""
-    extraction = extract_resume_structured(filepath)
+    document = extract_resume_document(filepath)
+    extraction = document.structured
     text = extraction.text
     if not text.strip():
         return None
 
-    links = extract_resume_links(
-        filepath, resume_text=text, fail_silently=True
-    )
+    links = document.links
     skills = extract_skills(text)
     score = calculate_resume_score(
         text, extracted_links=links, include_spans=True

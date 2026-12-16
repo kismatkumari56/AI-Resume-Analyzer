@@ -14,10 +14,35 @@ from analyzer.resume_extractor import (
     extract_docx_text,
     extract_pdf_text,
     extract_resume_text,
+    extract_resume_document,
 )
 
 
 class ResumeExtractorTests(unittest.TestCase):
+
+    def test_document_reuses_validated_docx_for_links(self):
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "resume.docx")
+            doc = Document()
+            paragraph = doc.add_paragraph("Portfolio")
+            url = "https://github.com/example"
+            link = OxmlElement("w:hyperlink")
+            link.set(qn("r:id"), paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True))
+            paragraph._p.append(link)
+            doc.save(path)
+            with patch("analyzer.docx_reader.Document", wraps=Document) as opened, \
+                    patch("analyzer.link_extractor.Document") as reopened:
+                result = extract_resume_document(path)
+            opened.assert_called_once_with(path)
+            reopened.assert_not_called()
+            self.assertEqual(result.links["github_urls"], [url])
+            self.assertEqual(result.text, extract_resume_text(path))
+            self.assertEqual(result.structured.blocks[0].location, {"paragraph": 1})
+
 
     @patch("analyzer.resume_extractor.PdfReader")
     def test_extract_pdf_text_preserves_page_order(self, reader_class):

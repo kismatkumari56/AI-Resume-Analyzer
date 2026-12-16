@@ -16,8 +16,7 @@ from analyzer.anonymizer import anonymize_resume, build_blind_screening_pdf
 
 from analyzer.docx_reader import DocxReadError, check_docx_file
 
-from analyzer.resume_extractor import extract_resume_text, extract_resume_structured, ExtractionResult
-from analyzer.link_extractor import extract_resume_links
+from analyzer.resume_extractor import extract_resume_text, extract_resume_document
 from analyzer.ocr import OCRError
 from analyzer.section_detector import extract_sections, section_evidence_references
 from analyzer.skills_extractor import extract_skills, get_suggestions
@@ -125,17 +124,12 @@ def analyze():
     )
 
     try:
-        # Save the uploaded resume.
         file.save(filepath)
 
-        # Extract text using the centralized format dispatcher.
-        resume_text = extract_resume_text(filepath)
-        try:
-            structured = extract_resume_structured(filepath)
-        except Exception:
-            # Preserve legacy string callers if a secondary provenance pass fails.
-            structured = ExtractionResult(1, resume_text, ())
-        section_evidence = section_evidence_references(structured)
+        document = extract_resume_document(filepath)
+        resume_text = document.text
+        extracted_links = document.links
+        section_evidence = section_evidence_references(document.structured)
 
         if not resume_text.strip():
             msg = f"No readable text found in this {file_type}."
@@ -147,14 +141,6 @@ def analyze():
                 legacy_200_for_html=True,
             )
 
-        # Extract embedded hyperlinks/contact URIs without mutating resume_text
-        extracted_links = extract_resume_links(
-            filepath,
-            resume_text=resume_text,
-            fail_silently=True,
-        )
-
-        # Multilingual Language Detection & Normalization (Issue #83)
         multilingual_analysis = normalize_multilingual_resume(resume_text)
         is_multilingual = multilingual_analysis["language"]["is_multilingual"]
         analysis_text = (
