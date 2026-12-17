@@ -8,7 +8,18 @@ Two safety rules:
 
 import re
 
-from analyzer.skills_extractor import extract_skills
+from analyzer.section_detector import detect_present_headings, normalize_heading
+from analyzer.skills_extractor import extract_skills, filter_skills_in_text
+
+_SECTION_KEY_MAP = {
+    "summary": "summary",
+    "objective": "summary",
+    "skills": "skills",
+    "education": "education",
+    "experience": "experience",
+    "internships": "experience",
+    "projects": "projects",
+}
 
 # Heading names we look for. Each one maps to a section.
 HEADINGS = {
@@ -52,19 +63,22 @@ def _item(tip, example=""):
 def _split_sections(text):
     """Split the resume into {"skills": "...", "education": "...", ...}.
 
-    A heading is a line that only contains a known heading name.
+    Uses canonical heading normalization so headings like ``## Skills`` or
+    ``Tech Stack`` match consistently with ``section_detector``.
     Sections that are not found are not in the result.
     """
     text = text or ""
-    names = {name: key for key, group in HEADINGS.items() for name in group}
     sections, current = {}, None
 
     for line in text.splitlines():
-        clean = line.strip().strip(":").lower()
-
-        if clean in names:
-            current = names[clean]
-            sections[current] = []
+        matched = normalize_heading(line)
+        if matched is not None:
+            mapped = _SECTION_KEY_MAP.get(matched)
+            if mapped:
+                current = mapped
+                sections.setdefault(current, [])
+            else:
+                current = None
         elif current:
             sections[current].append(line.strip())
 
@@ -161,10 +175,15 @@ def _experience_tips(experience):
     return tips
 
 
-def _project_tips(projects):
+def _project_tips(projects, found_skills=None):
     tips = _weak_lines(projects)
 
-    if not extract_skills(projects):
+    detected = (
+        filter_skills_in_text(projects, found_skills)
+        if found_skills is not None
+        else extract_skills(projects)
+    )
+    if not detected:
         tips.append(_item("Your projects do not mention any technologies. "
                           "Say what you used in each one.",
                           "[Project name]: [what it does] using [technologies]"))
@@ -182,19 +201,130 @@ CHECKS = {
 }
 
 
-def generate_recommendations(text, extracted_links=None):
+def _ordered_experience_text(exp_text, intern_text, text=""):
+    """Combine experience and internships in document order, including interleaved blocks."""
+    if not (exp_text and intern_text):
+        return exp_text or intern_text
+
+    if not text:
+        return f"{exp_text}\n{intern_text}"
+
+    blocks = []
+    current_key = None
+    current_count = 0
+    first_key = None
+
+    for line in text.splitlines():
+        matched = normalize_heading(line)
+        if matched is not None:
+            if current_key is not None:
+                blocks.append((current_key, current_count))
+                current_key = None
+                current_count = 0
+            if matched in ("experience", "internships"):
+                current_key = matched
+                if first_key is None:
+                    first_key = matched
+        elif current_key is not None and line.strip():
+            current_count += 1
+
+    if current_key is not None:
+        blocks.append((current_key, current_count))
+
+    exp_lines = [l for l in exp_text.splitlines() if l.strip()]
+    intern_lines = [l for l in intern_text.splitlines() if l.strip()]
+    expected_exp = sum(cnt for key, cnt in blocks if key == "experience")
+    expected_intern = sum(cnt for key, cnt in blocks if key == "internships")
+
+    if blocks and expected_exp == len(exp_lines) and expected_intern == len(intern_lines):
+        ordered_lines = []
+        exp_idx = 0
+        intern_idx = 0
+        for key, cnt in blocks:
+            if key == "experience":
+                ordered_lines.extend(exp_lines[exp_idx:exp_idx + cnt])
+                exp_idx += cnt
+            else:
+                ordered_lines.extend(intern_lines[intern_idx:intern_idx + cnt])
+                intern_idx += cnt
+        return "\n".join(ordered_lines)
+
+    if first_key == "internships":
+        return f"{intern_text}\n{exp_text}"
+    return f"{exp_text}\n{intern_text}"
+
+
+def _sections_from_precomputed(resume_sections, text="", present_headings=None):
+    """Map canonical section_detector output into recommendation section blocks."""
+    if not resume_sections:
+        return {}
+
+    headings = present_headings
+    if headings is None:
+        tracked_keys = ("summary", "objective", "skills", "education", "projects", "experience", "internships")
+        empty_present_keys = [
+            k for k in tracked_keys
+            if k in resume_sections and not (resume_sections.get(k) or "").strip()
+        ]
+        if text and empty_present_keys:
+            headings = detect_present_headings(text) & set(empty_present_keys)
+        else:
+            headings = set()
+
+    mapped = {}
+
+    summary_parts = [
+        (resume_sections.get("summary") or "").strip(),
+        (resume_sections.get("objective") or "").strip(),
+    ]
+    summary_text = "\n".join(part for part in summary_parts if part)
+    if summary_text or "summary" in headings or "objective" in headings:
+        mapped["summary"] = summary_text
+
+    for key in ("skills", "education", "projects"):
+        sec_text = (resume_sections.get(key) or "").strip()
+        if sec_text or key in headings:
+            mapped[key] = sec_text
+
+    exp_text = (resume_sections.get("experience") or "").strip()
+    intern_text = (resume_sections.get("internships") or "").strip()
+    combined_exp = _ordered_experience_text(exp_text, intern_text, text=text)
+    if combined_exp or "experience" in headings or "internships" in headings:
+        mapped["experience"] = combined_exp
+
+    return mapped
+
+
+def generate_recommendations(
+    text,
+    extracted_links=None,
+    resume_sections=None,
+    found_skills=None,
+    present_headings=None,
+):
     """Return a list like [{"section": "Skills", "tips": [{tip, example}]}].
 
     Sections with nothing to improve are left out.
     (The key is "tips", not "items": Jinja would read "items" as dict.items.)
     """
     text = text or ""
-    sections = _split_sections(text)
+    sections = (
+        _sections_from_precomputed(
+            resume_sections,
+            text=text,
+            present_headings=present_headings,
+        )
+        if resume_sections is not None
+        else _split_sections(text)
+    )
     blocks = [("Contact", _contact_tips(text, extracted_links=extracted_links))]
 
     for key, check in CHECKS.items():
         if key in sections:
-            blocks.append((key.title(), check(sections[key])))
+            if key == "projects":
+                blocks.append((key.title(), _project_tips(sections[key], found_skills=found_skills)))
+            else:
+                blocks.append((key.title(), check(sections[key])))
         else:
             blocks.append((key.title(), [_item(*MISSING_ADVICE[key])]))
 

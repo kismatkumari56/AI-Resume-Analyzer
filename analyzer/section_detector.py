@@ -5,7 +5,7 @@ heading variations, and groups the extracted content by section.
 """
 
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 # Canonical section keys and their human-readable display names
 STANDARD_SECTIONS = [
@@ -112,6 +112,9 @@ def normalize_heading(line: str) -> Optional[str]:
     # Strip surrounding markdown markers, colons, dashes, bullet points
     # e.g. "## Education", "**Skills:**", "- Work Experience -"
     cleaned = re.sub(r"^[\s#*\-•▪●◦■~_:]+|[\s*#\-~_:]+$", "", raw_line).strip()
+    # Also strip numbered list prefixes such as "1. Skills", "2) Education", "(3) Projects"
+    cleaned = re.sub(r"^(?:\(\d{1,2}\)|\d{1,2}[.)\-:])\s+", "", cleaned).strip()
+    cleaned = re.sub(r"^[\s#*\-•▪●◦■~_:]+|[\s*#\-~_:]+$", "", cleaned).strip()
     if not cleaned or len(cleaned) > 40:
         return None
 
@@ -165,6 +168,23 @@ def extract_sections(text: Optional[str]) -> Dict[str, str]:
         sections[key] = content
 
     return sections
+
+
+def detect_present_headings(text: Optional[str]) -> Set[str]:
+    """Return canonical section keys whose headings appear in the text.
+
+    Unlike ``get_detected_sections()``, this includes sections whose heading is
+    present even when the section body is empty.
+    """
+    if not text or not text.strip():
+        return set()
+
+    present: Set[str] = set()
+    for line in text.splitlines():
+        matched_section = normalize_heading(line)
+        if matched_section:
+            present.add(matched_section)
+    return present
 
 
 def get_detected_sections(text: Optional[str]) -> List[str]:

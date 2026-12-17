@@ -173,6 +173,49 @@ def extract_skills(
     return _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
 
 
+def filter_skills_in_text(
+    text: Optional[str],
+    candidate_skills: Optional[List[str]],
+) -> List[str]:
+    """Match a precomputed list of candidate skills against a text snippet.
+
+    Reuses cached compiled patterns for skills present in ``candidate_skills``
+    instead of running full-dictionary extraction again. Falls back to
+    ``extract_skills(text)`` if ``candidate_skills`` is ``None``.
+    """
+    if candidate_skills is None:
+        return extract_skills(text)
+
+    if not text or not text.strip() or not candidate_skills:
+        return []
+
+    wanted: Dict[str, str] = {}
+    for skill in candidate_skills:
+        if skill and str(skill).strip():
+            clean = str(skill).strip()
+            wanted.setdefault(clean.lower(), clean)
+
+    if not wanted:
+        return []
+
+    matched: List[str] = []
+    seen_lower = set()
+    for skill, skill_patterns in _MANAGER.get_patterns():
+        skill_lower = skill.lower()
+        if skill_lower in wanted and any(pattern.search(text) for pattern in skill_patterns):
+            matched.append(skill)
+            seen_lower.add(skill_lower)
+
+    for skill_lower, original in wanted.items():
+        if skill_lower not in seen_lower:
+            pattern = _compile_term(original)
+            if pattern.search(text):
+                matched.append(original)
+                seen_lower.add(skill_lower)
+
+    return matched
+
+
 def get_suggestions(found_skills):
 
     suggestions = []

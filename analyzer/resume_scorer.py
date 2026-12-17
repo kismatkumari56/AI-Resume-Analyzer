@@ -44,12 +44,22 @@ SCORING_FORMULA_SUMMARY: str = (
 def calculate_resume_score(
     text: Optional[str],
     extracted_links: Optional[Dict[str, Any]] = None,
+    skills: Optional[List[str]] = None,
+    resume_sections: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Calculate an explainable resume score with multi-category breakdown.
 
     Args:
         text: Plain text extracted from candidate's resume.
         extracted_links: Optional structured link summary from link_extractor.
+        skills: Optional precomputed skill list from skills_extractor to avoid
+            repeating full-text skill extraction.
+        resume_sections: Optional precomputed sections dict from section_detector.
+            Accepted for interface symmetry with the shared pipeline and
+            reserved for future section-aware extensions; existing scoring
+            heuristics intentionally retain ``text_lower`` checks so inline
+            headings, soft-skill exclusion, and C/C++ disambiguation remain
+            identical to standalone calls.
 
     Returns:
         Structured dictionary containing:
@@ -191,15 +201,36 @@ def calculate_resume_score(
     # Use the centralized skill dictionary (excluding Soft Skills) so modern
     # stacks and aliases are recognized without double-counting C++ as C.
     skill_manager = get_skill_dictionary_manager()
+    categories = skill_manager.get_categories()
     tech_categories = {
-        cat: skills
-        for cat, skills in skill_manager.get_categories().items()
+        cat: cat_skills
+        for cat, cat_skills in categories.items()
         if cat.lower() != "soft skills"
     }
-    detected_skills = skill_manager.extract_skills(
-        text,
-        custom_dictionary=tech_categories if tech_categories else None,
-    )
+    if skills is not None:
+        if tech_categories:
+            soft_skills = {
+                s.lower()
+                for cat, cat_skills in categories.items()
+                if cat.lower() == "soft skills"
+                for s in cat_skills
+            }
+            detected_skills: List[str] = []
+            seen_skills = set()
+            for skill in skills:
+                if not skill:
+                    continue
+                lower = str(skill).lower()
+                if lower not in soft_skills and lower not in seen_skills:
+                    seen_skills.add(lower)
+                    detected_skills.append(skill)
+        else:
+            detected_skills = list(dict.fromkeys(skills))
+    else:
+        detected_skills = skill_manager.extract_skills(
+            text,
+            custom_dictionary=tech_categories if tech_categories else None,
+        )
 
     skills_score = min(len(detected_skills) * 2, 20)
 

@@ -9,24 +9,22 @@ from docx.opc.exceptions import PackageNotFoundError
 from flask import Flask, jsonify, redirect, render_template, request, send_file, session
 
 from analyzer.docx_reader import DocxReadError, check_docx_file
-
-from analyzer.resume_extractor import extract_resume_text
-from analyzer.link_extractor import extract_resume_links
-from analyzer.ocr import OCRError
-from analyzer.section_detector import extract_sections
-from analyzer.skills_extractor import extract_skills, get_suggestions
-from analyzer.resume_scorer import calculate_resume_score
-from analyzer.suggestions import generate_recommendations
-from analyzer.keyword_analyzer import analyze_keywords
-from analyzer.ats_checker import analyze_ats
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.ocr import OCRError
+from analyzer.pipeline import EmptyResumeTextError, run_analysis_pipeline
 from analyzer.report_generator import build_report, build_txt_report
-from analyzer.section_quality import analyze_section_quality
-from analyzer.project_checker import check_project_descriptions
-from analyzer.action_verb_analyzer import analyze_action_verbs
-from analyzer.readability_analyzer import analyze_readability
-from analyzer.timeline_checker import check_timeline_consistency
-from analyzer.credentials_detector import detect_certifications, detect_achievements
+from analyzer.resume_extractor import extract_resume_text
+from analyzer.resume_scorer import calculate_resume_score
+from analyzer.roadmap_generator import calculate_roadmap_progress
+from analyzer.section_detector import extract_sections
+from analyzer.skill_gap_analyzer import get_supported_roles
+from analyzer.temp_manager import (
+    DEFAULT_TEMP_DIR,
+    cleanup_stale_temp_files,
+    generate_secure_filename,
+    get_temp_upload_dir,
+    remove_temp_file,
+)
 from analyzer.validator import (
     ALLOWED_EXTENSIONS,
     MAX_JOB_DESCRIPTION_LENGTH,
@@ -34,16 +32,6 @@ from analyzer.validator import (
     validate_report_download,
     validate_resume_upload,
     wants_json_response,
-)
-from analyzer.duplicate_detector import detect_duplicates
-from analyzer.skill_gap_analyzer import analyze_skill_gap, get_supported_roles
-from analyzer.roadmap_generator import generate_roadmap, calculate_roadmap_progress
-from analyzer.temp_manager import (
-    DEFAULT_TEMP_DIR,
-    cleanup_stale_temp_files,
-    generate_secure_filename,
-    get_temp_upload_dir,
-    remove_temp_file,
 )
 
 
@@ -99,133 +87,58 @@ def analyze():
                 legacy_200_for_html=True,
             )
 
-        # Extract embedded hyperlinks/contact URIs without mutating resume_text
-        extracted_links = extract_resume_links(
-            filepath,
-            resume_text=resume_text,
-            fail_silently=True,
-        )
-
-        # Detect and organize sections
-        resume_sections = extract_sections(resume_text)
-
-        # Detect Certifications and Achievements (Issue #56)
-        certifications = detect_certifications(
-            resume_text,
-            resume_sections=resume_sections
-        )
-        achievements = detect_achievements(
-            resume_text,
-            resume_sections=resume_sections
-        )
-
-        # Detect Skills
-        found_skills = extract_skills(resume_text)
-
-        # Generate Suggestions
-        suggestions = get_suggestions(found_skills)
-
-        # Calculate Resume Score
-        score_data = calculate_resume_score(resume_text, extracted_links=extracted_links)
-
-        resume_score = score_data["score"]
-        score_breakdown = score_data["breakdown"]
-        category_details = score_data.get("category_details", {})
-        overall_explanation = score_data.get("overall_explanation", "")
-        scoring_formula = score_data.get("scoring_formula", "")
-        improvement_areas = score_data.get("improvement_areas", [])
-
-        # Section-wise improvement recommendations
-        recommendations = generate_recommendations(resume_text, extracted_links=extracted_links)
-        # Keyword analysis (optional job description from the form or JSON payload)
+        # Acquire optional request parameters
         if request.is_json and request.json:
             job_description = request.json.get("job_description", "")
-        else:
-            job_description = request.form.get("job_description", "")
-        job_description = str(job_description or "")[:MAX_JOB_DESCRIPTION_LENGTH]
-
-        keyword_analysis = analyze_keywords(
-            resume_text,
-            job_description,
-            resume_sections=resume_sections
-        )
-        # ATS Compatibility Analysis
-        ats_result = analyze_ats(resume_text, found_skills, extracted_links=extracted_links)
-
-        # Section Quality Analysis (Issue #51)
-        section_quality = analyze_section_quality(
-            resume_text,
-            resume_sections=resume_sections
-        )
-        # Project Description Quality Analysis (Issue #52)
-        project_analysis = check_project_descriptions(
-            resume_text,
-            resume_sections=resume_sections
-        )
-        # Action Verb Analysis (Issue #54)
-        action_verb_analysis = analyze_action_verbs(
-            resume_text,
-            resume_sections=resume_sections
-        )
-        # Readability Analysis (Issue #55)
-        readability_analysis = analyze_readability(resume_text)
-        # Timeline & Date Consistency Analysis (Issue #53)
-        timeline_analysis = check_timeline_consistency(
-            resume_text,
-            resume_sections=resume_sections
-        )
-
-        # Job Description Matching
-        job_match = match_resume_to_job(
-            found_skills,
-            job_description,
-            resume_text=resume_text,
-            resume_sections=resume_sections
-        )
-
-        # Semantic and Exact Duplicate Content Detection
-        duplicate_analysis = detect_duplicates(resume_text)
-        # Personalized Skill Gap Analysis against selected or best-matching career role
-        if request.is_json and request.json:
             raw_role = request.json.get("target_role", "")
         else:
+            job_description = request.form.get("job_description", "")
             raw_role = request.form.get("target_role", "")
+
+        job_description = str(job_description or "")[:MAX_JOB_DESCRIPTION_LENGTH]
         target_role = str(raw_role or "").strip() or None
-        skill_gap = analyze_skill_gap(found_skills, target_role=target_role)
-        # Generate personalized 3-phase improvement roadmap from actual analysis results
-        roadmap = generate_roadmap(
-            resume_score=resume_score,
-            score_breakdown=score_breakdown,
-            found_skills=found_skills,
-            ats_result=ats_result,
-            keyword_analysis=keyword_analysis,
-            job_match=job_match,
-            skill_gap=skill_gap,
-            recommendations=recommendations,
+
+        # Delegate analysis orchestration to the shared, request-scoped pipeline
+        pipeline_result = run_analysis_pipeline(
+            resume_text=resume_text,
+            filepath=filepath,
+            job_description=job_description,
             target_role=target_role,
+            hooks={
+                "extract_sections": extract_sections,
+                "calculate_resume_score": calculate_resume_score,
+                "match_resume_to_job": match_resume_to_job,
+            },
         )
+
+        found_skills = pipeline_result["found_skills"]
+        suggestions = pipeline_result["suggestions"]
+        resume_score = pipeline_result["resume_score"]
+        score_breakdown = pipeline_result["score_breakdown"]
+        category_details = pipeline_result["category_details"]
+        overall_explanation = pipeline_result["overall_explanation"]
+        scoring_formula = pipeline_result["scoring_formula"]
+        improvement_areas = pipeline_result["improvement_areas"]
+        recommendations = pipeline_result["recommendations"]
+        keyword_analysis = pipeline_result["keyword_analysis"]
+        ats_result = pipeline_result["ats_result"]
+        section_quality = pipeline_result["section_quality"]
+        project_analysis = pipeline_result["project_analysis"]
+        action_verb_analysis = pipeline_result["action_verb_analysis"]
+        readability_analysis = pipeline_result["readability_analysis"]
+        timeline_analysis = pipeline_result["timeline_analysis"]
+        certifications = pipeline_result["certifications"]
+        achievements = pipeline_result["achievements"]
+        job_match = pipeline_result["job_match"]
+        duplicate_analysis = pipeline_result["duplicate_analysis"]
+        skill_gap = pipeline_result["skill_gap"]
+        roadmap = pipeline_result["roadmap"]
+        resume_sections = pipeline_result["resume_sections"]
+        extracted_links = pipeline_result["extracted_links"]
+        report = pipeline_result["report"]
+
         session["roadmap"] = roadmap
         session["completed_tasks"] = []
-
-        # Results for the PDF report (sent back by the Download button)
-        report = {
-            "score": resume_score,
-            "breakdown": score_breakdown,
-            "skills": found_skills,
-            "suggestions": suggestions,
-            "section_quality": section_quality,
-            "project_analysis": project_analysis,
-            "action_verbs": action_verb_analysis,
-            "readability": readability_analysis,
-            "timeline": timeline_analysis,
-            "certifications": certifications,
-            "achievements": achievements,
-            "recommendations": recommendations,
-            "job_match": job_match,
-            "duplicate_analysis": duplicate_analysis,
-            "skill_gap": skill_gap,
-            "roadmap": roadmap,
-        }
 
 
         print("\n========== RESUME ANALYSIS ==========")
@@ -314,6 +227,16 @@ def analyze():
             report_json=json.dumps(report)
         )
 
+
+    except EmptyResumeTextError:
+        msg = f"No readable text found in this {file_type}."
+        return format_error_response(
+            message=msg,
+            status_code=422 if wants_json_response(request) else 200,
+            error_code="EMPTY_DOCUMENT_TEXT",
+            request=request,
+            legacy_200_for_html=True,
+        )
 
     except (DocxReadError, PackageNotFoundError) as error:
         # DocxReadError messages are written for the user, so they are safe
