@@ -1,0 +1,40 @@
+<section class="result-card" id="score-simulator" data-url="{{ url_for('preview_score') }}">
+    <h2>What if I edit my resume?</h2>
+    <p>Try one or more edits. This hypothetical preview leaves your report and roadmap unchanged.</p>
+    <details>
+        <summary>Try section edits</summary>
+        <p>Start with the largest scoring opportunities. Points shown are the maximum still available in each category.</p>
+        <ul>
+            {% for item in improvement_areas|sort(attribute="points_lost", reverse=true) %}
+            <li>{{ item.category }} (+{{ item.points_lost }} max) &mdash; {{ item.suggestion }}</li>
+            {% else %}
+            <li>All scoring categories are at their maximum.</li>
+            {% endfor %}
+        </ul>
+        <label for="sim-section">Section</label>
+        <select id="sim-section">
+            {% for key, label in simulation.labels.items() %}
+            <option value="{{ key }}" {% if key == 'summary' %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <label for="sim-text">Proposed content</label>
+        <textarea id="sim-text" rows="6" maxlength="12000" aria-describedby="sim-help"></textarea>
+        <small id="sim-help">Enter text without the heading. Clear a section to remove it. Switch sections to combine changes.</small>
+        <div class="sim-actions">
+            <button type="button" class="hero-btn" id="sim-run">Preview changes</button>
+            <button type="button" id="sim-undo">Undo section</button>
+            <button type="button" id="sim-reset">Reset all</button>
+        </div>
+        <p role="status" id="sim-status"></p>
+        <table>
+            <caption>Hypothetical score comparison</caption>
+            <thead><tr><th>Measure</th><th>Original</th><th>Preview</th><th>Change</th></tr></thead>
+            <tbody></tbody>
+        </table>
+        <h3>Edits ranked by score impact</h3>
+        <small>Each value shows the effect of keeping that edit with the others in place. Values can overlap.</small>
+        <ol id="sim-ranking"></ol>
+    </details>
+    <script type="application/json" id="sim-data">{{ simulation|tojson }}</script>
+</section>
+<script src="{{ url_for('static', filename='js/score_simulator.js') }}" defer></script>

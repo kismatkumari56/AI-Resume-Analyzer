@@ -133,6 +133,10 @@
     </section>
     
 
+{% if simulation %}
+    {% include "_score_simulator.html" %}
+{% endif %}
+
 <!-- Score Breakdown -->
 <section class="result-card">
 
@@ -1559,6 +1563,10 @@
                     ⬇ Export as .MD
                 </button>
             </form>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Multi-Role Portfolio Matcher -->
     {% if multi_role_match and multi_role_match.has_roles %}
     <section class="result-card" id="multiRoleDashboard">

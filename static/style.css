@@ -1240,3 +1240,74 @@ button,
 [data-theme="dark"] .roadmap-save-error:not(:empty) {
     color: #ffaba5;
 }
+
+#score-simulator summary {
+    cursor: pointer;
+    color: var(--accent-text);
+    font-weight: 600;
+    padding: 0.75rem 0;
+}
+
+#score-simulator :is(label, caption, h3) {
+    display: block;
+    margin: 1rem 0 0.5rem;
+    font-weight: 600;
+    text-align: left;
+}
+
+#score-simulator :is(select, textarea, button:not(.hero-btn)) {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+    padding: 0.75rem;
+    font: inherit;
+}
+
+#score-simulator :is(select, textarea) {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+}
+
+#score-simulator .sim-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin: 1rem 0;
+}
+
+#score-simulator button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+#score-simulator table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+#score-simulator :is(th, td) {
+    padding: 0.65rem 0.3rem;
+    border-bottom: 1px solid var(--border);
+    text-align: right;
+}
+
+#score-simulator :is(th, td):first-child {
+    text-align: left;
+}
+
+#score-simulator tbody tr:first-child {
+    background: var(--accent-soft);
+    font-weight: 700;
+}
+
+#score-simulator details {
+    overflow-x: auto;
+}
+
+#score-simulator :is(ol, ul) {
+    padding-left: 1.4rem;
+}
