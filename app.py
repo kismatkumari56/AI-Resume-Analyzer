@@ -33,6 +33,7 @@ from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
 from analyzer.report_generator import build_report
 from analyzer.shortlist_exporter import export_shortlist
+from analyzer.resume_integrity import audit_resume_integrity
 from analyzer.multilingual import normalize_multilingual_resume
 from analyzer.report_generator import (
     build_comparison_report,
@@ -672,6 +673,47 @@ def export_shortlist_route():
         mimetype=mimetype,
         as_attachment=True,
         download_name=download_name,
+    )
+
+
+@app.route("/integrity-check", methods=["POST"])
+@app.route("/api/integrity-check", methods=["POST"])
+def integrity_check_route():
+    """Audit a resume for hidden text / invisible Unicode / injection.
+
+    Accepts JSON {"text": ...}, a form field "text", or an uploaded
+    .docx/.txt file under "resume". Advisory only; never modifies input.
+    """
+    try:
+        text = None
+        docx_bytes = None
+        uploaded = request.files.get("resume")
+        if uploaded is not None and uploaded.filename:
+            ext = os.path.splitext(uploaded.filename)[1].lower()
+            raw = uploaded.read()
+            if ext == ".docx":
+                docx_bytes = raw
+            elif ext == ".txt":
+                text = raw.decode("utf-8", errors="replace")
+            else:
+                return jsonify({
+                    "error": "Upload a .docx or .txt file, or send resume text."
+                }), 400
+        elif request.is_json:
+            payload = request.get_json(silent=True) or {}
+            text = payload.get("text")
+        else:
+            text = request.form.get("text")
+        result = audit_resume_integrity(text=text, docx_bytes=docx_bytes)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except Exception as error:
+        print("Integrity Check Error:", error)
+        return jsonify({
+            "error": "Unable to audit this resume. Check the input and try again."
+        }), 400
+    return jsonify(result)
+
 @app.route("/download-cover-letter", methods=["POST"])
 def download_cover_letter():
 
@@ -688,6 +730,9 @@ def download_cover_letter():
         mimetype=mimetype,
         as_attachment=True,
         download_name=download_name,
+    )
+
+
 @app.route("/download-multi-role-report", methods=["POST"])
 def download_multi_role_report():
 
