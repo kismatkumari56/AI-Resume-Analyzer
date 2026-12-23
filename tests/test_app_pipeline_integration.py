@@ -1,7 +1,9 @@
 import io
 import os
+import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 from docx import Document
@@ -23,6 +25,13 @@ def make_sample_docx_bytes(text="Jane Doe\njane@example.com\nSKILLS\nPython, SQL
 class TestAppPipelineIntegration(unittest.TestCase):
 
     def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = patch.dict(app.config, {
+            "ROADMAP_DATABASE": Path(directory.name) / "roadmaps.sqlite3",
+        })
+        config.start()
+        self.addCleanup(config.stop)
         self.client = app.test_client()
 
     def test_roadmap_incorporates_selected_target_role_and_skill_gap(self):
@@ -125,12 +134,23 @@ class TestAppPipelineIntegration(unittest.TestCase):
             content_type="multipart/form-data",
         )
 
-        resp_missing = self.client.post("/roadmap/toggle", json={"completed": True})
+        with self.client.session_transaction() as session:
+            roadmap_id = session["roadmap_id"]
+
+        resp_missing = self.client.post(
+            "/roadmap/toggle",
+            json={"roadmap_id": roadmap_id, "completed": True},
+        )
         self.assertEqual(resp_missing.status_code, 400)
         self.assertEqual(resp_missing.get_json()["code"], "INVALID_TASK_ID")
 
         resp_invalid = self.client.post(
-            "/roadmap/toggle", json={"task_id": "non_existent_id", "completed": True}
+            "/roadmap/toggle",
+            json={
+                "roadmap_id": roadmap_id,
+                "task_id": "non_existent_id",
+                "completed": True,
+            },
         )
         self.assertEqual(resp_invalid.status_code, 400)
         self.assertEqual(resp_invalid.get_json()["code"], "INVALID_TASK_ID")

@@ -1,30 +1,54 @@
 import io
+from itertools import zip_longest
 import json
 import os
 import secrets
+import sqlite3
 import threading
 import webbrowser
 
 from docx.opc.exceptions import PackageNotFoundError
-from flask import Flask, jsonify, redirect, render_template, request, send_file, session
+from flask import (
+    Flask, Request, abort, jsonify, redirect, render_template, request,
+    send_file, session, url_for,
+)
+from analyzer.anonymizer import anonymize_resume, build_blind_screening_pdf
 
 from analyzer.docx_reader import DocxReadError, check_docx_file
 
-from analyzer.resume_extractor import extract_resume_text
+from analyzer.resume_extractor import extract_resume_text, extract_resume_structured, ExtractionResult
+from analyzer.link_extractor import extract_resume_links
 from analyzer.ocr import OCRError
-from analyzer.section_detector import extract_sections
+from analyzer.section_detector import extract_sections, section_evidence_references
 from analyzer.skills_extractor import extract_skills, get_suggestions
 from analyzer.resume_scorer import calculate_resume_score
+from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
+from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
+from analyzer.interview_generator import generate_interview_questions
+from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
-from analyzer.report_generator import build_report, build_txt_report
+from analyzer.report_generator import build_report
+from analyzer.shortlist_exporter import export_shortlist
+from analyzer.resume_integrity import audit_resume_integrity
+from analyzer.multilingual import normalize_multilingual_resume
+from analyzer.report_generator import (
+    build_comparison_report,
+    build_comparison_txt_report,
+    build_report,
+    build_txt_report,
+)
+from analyzer.version_comparator import build_analysis_snapshot, compare_resume_analyses
 from analyzer.section_quality import analyze_section_quality
 from analyzer.project_checker import check_project_descriptions
 from analyzer.action_verb_analyzer import analyze_action_verbs
 from analyzer.readability_analyzer import analyze_readability
 from analyzer.timeline_checker import check_timeline_consistency
+from analyzer.impact_analyzer import analyze_quantifiable_impact
+from analyzer.seniority_analyzer import analyze_career_seniority
 from analyzer.credentials_detector import detect_certifications, detect_achievements
 from analyzer.validator import (
     ALLOWED_EXTENSIONS,
@@ -36,7 +60,11 @@ from analyzer.validator import (
 )
 from analyzer.duplicate_detector import detect_duplicates
 from analyzer.skill_gap_analyzer import analyze_skill_gap, get_supported_roles
-from analyzer.roadmap_generator import generate_roadmap, calculate_roadmap_progress
+from analyzer.roadmap_generator import (
+    calculate_roadmap_progress,
+    generate_roadmap,
+)
+from analyzer.roadmap_store import RoadmapStore
 from analyzer.temp_manager import (
     DEFAULT_TEMP_DIR,
     cleanup_stale_temp_files,
@@ -46,11 +74,27 @@ from analyzer.temp_manager import (
 )
 
 
+MAX_RESUME_BYTES = 10 * 1024 * 1024
+
+
+class ResumeRequest(Request):
+    @property
+    def max_content_length(self):
+        # Allow both files and the multipart form overhead.
+        if self.endpoint == "compare":
+            return 2 * MAX_RESUME_BYTES + 1024 * 1024
+        return super().max_content_length
+
+
 app = Flask(__name__)
+app.request_class = ResumeRequest
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
 app.config["UPLOAD_FOLDER"] = os.environ.get("RESUME_UPLOAD_FOLDER", DEFAULT_TEMP_DIR)
-app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = MAX_RESUME_BYTES
+app.config["ROADMAP_DATABASE"] = os.environ.get(
+    "ROADMAP_DATABASE", os.path.join(app.instance_path, "roadmaps.sqlite3")
+)
 
 # Ensure dedicated temporary upload directory exists with restricted permissions
 get_temp_upload_dir(app.config["UPLOAD_FOLDER"])
@@ -87,6 +131,12 @@ def analyze():
 
         # Extract text using the centralized format dispatcher.
         resume_text = extract_resume_text(filepath)
+        try:
+            structured = extract_resume_structured(filepath)
+        except Exception:
+            # Preserve legacy string callers if a secondary provenance pass fails.
+            structured = ExtractionResult(1, resume_text, ())
+        section_evidence = section_evidence_references(structured)
 
         if not resume_text.strip():
             msg = f"No readable text found in this {file_type}."
@@ -98,9 +148,28 @@ def analyze():
                 legacy_200_for_html=True,
             )
 
-        # Detect and organize sections
+        # Extract embedded hyperlinks/contact URIs without mutating resume_text
+        extracted_links = extract_resume_links(
+            filepath,
+            resume_text=resume_text,
+            fail_silently=True,
+        )
+
+        # Multilingual Language Detection & Normalization (Issue #83)
+        multilingual_analysis = normalize_multilingual_resume(resume_text)
+        is_multilingual = multilingual_analysis["language"]["is_multilingual"]
+        analysis_text = (
+            multilingual_analysis["normalized_text"]
+            if is_multilingual
+            else resume_text
+        )
+
+        # Detect and organize sections (supports English & cross-lingual headings)
         resume_sections = extract_sections(resume_text)
 
+        # Detect Skills (merge English extraction + cross-lingual / semantic skill matches)
+        base_skills = extract_skills(resume_text)
+        found_skills = list(dict.fromkeys(base_skills + multilingual_analysis["skills"]))
         # Detect Certifications and Achievements (Issue #56)
         certifications = detect_certifications(
             resume_text,
@@ -118,7 +187,8 @@ def analyze():
         suggestions = get_suggestions(found_skills)
 
         # Calculate Resume Score
-        score_data = calculate_resume_score(resume_text)
+        score_data = calculate_resume_score(analysis_text)
+        score_data = calculate_resume_score(resume_text, extracted_links=extracted_links)
 
         resume_score = score_data["score"]
         score_breakdown = score_data["breakdown"]
@@ -128,7 +198,15 @@ def analyze():
         improvement_areas = score_data.get("improvement_areas", [])
 
         # Section-wise improvement recommendations
-        recommendations = generate_recommendations(resume_text)
+        recommendations = generate_recommendations(analysis_text)
+        # Keyword analysis (optional job description from the form)
+        job_description = request.form.get("job_description", "")
+        job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
+
+        keyword_analysis = analyze_keywords(analysis_text, job_description)
+        # ATS Compatibility Analysis
+        ats_result = analyze_ats(analysis_text, found_skills)
+        recommendations = generate_recommendations(resume_text, extracted_links=extracted_links)
         # Keyword analysis (optional job description from the form or JSON payload)
         if request.is_json and request.json:
             job_description = request.json.get("job_description", "")
@@ -142,7 +220,7 @@ def analyze():
             resume_sections=resume_sections
         )
         # ATS Compatibility Analysis
-        ats_result = analyze_ats(resume_text, found_skills)
+        ats_result = analyze_ats(resume_text, found_skills, extracted_links=extracted_links)
 
         # Section Quality Analysis (Issue #51)
         section_quality = analyze_section_quality(
@@ -166,15 +244,52 @@ def analyze():
             resume_text,
             resume_sections=resume_sections
         )
+        # Quantifiable Impact & Achievement Metrics Analysis (Issue #108)
+        impact_analysis = analyze_quantifiable_impact(
+            experience_text=resume_sections.get("experience", ""),
+            projects_text=resume_sections.get("projects", ""),
+        )
+
+        # ATS Structural Compliance Audit (Issue #82)
+        ats_audit = audit_ats_compliance(
+            filepath=filepath,
+            resume_text=resume_text,
+            resume_sections=resume_sections,
+        )
 
         # Job Description Matching
         job_match = match_resume_to_job(
             found_skills,
             job_description,
-            resume_text=resume_text,
-            resume_sections=resume_sections
+            resume_text=analysis_text,
+            resume_sections=resume_sections,
+            is_multilingual=is_multilingual,
         )
 
+        # Multi-Role Portfolio Matching (Issue #86)
+        role_titles = request.form.getlist("target_role_titles[]")
+        role_jds = request.form.getlist("target_role_jds[]")
+        target_roles = [
+            {"role_name": title.strip(), "job_description": jd[:MAX_JOB_DESCRIPTION_LENGTH]}
+            for title, jd in zip_longest(role_titles, role_jds, fillvalue="")
+            if jd and jd.strip()
+        ]
+        multi_role_match = None
+        if target_roles:
+            multi_role_match = compare_resume_to_roles(
+                found_skills,
+                target_roles,
+                resume_text=resume_text,
+                resume_sections=resume_sections,
+            )
+        # Dynamic Interview Question Generator (Issue #84)
+        interview_prep = generate_interview_questions(
+            resume_text=resume_text,
+            found_skills=found_skills,
+            resume_sections=resume_sections,
+            job_match=job_match,
+            job_description=job_description,
+        )
         # Semantic and Exact Duplicate Content Detection
         duplicate_analysis = detect_duplicates(resume_text)
         # Personalized Skill Gap Analysis against selected or best-matching career role
@@ -183,7 +298,16 @@ def analyze():
         else:
             raw_role = request.form.get("target_role", "")
         target_role = str(raw_role or "").strip() or None
-        skill_gap = analyze_skill_gap(found_skills, target_role=target_role)
+        skill_gap = analyze_skill_gap(
+            found_skills,
+            target_role=target_role,
+            experience_text=resume_sections.get("experience", ""),
+        )
+        # Career Seniority & Progression Analysis (Issue #109)
+        seniority_analysis = analyze_career_seniority(
+            resume_sections.get("experience", ""),
+            target_role=skill_gap.get("target_role"),
+        )
         # Generate personalized 3-phase improvement roadmap from actual analysis results
         roadmap = generate_roadmap(
             resume_score=resume_score,
@@ -196,8 +320,25 @@ def analyze():
             recommendations=recommendations,
             target_role=target_role,
         )
-        session["roadmap"] = roadmap
-        session["completed_tasks"] = []
+        migrate_legacy_roadmap()
+        roadmap_id = save_new_roadmap(roadmap)
+        session["last_analysis_snapshot"] = {
+            "text": resume_text[:12000],
+            "score": resume_score,
+            "breakdown": score_breakdown,
+            "skills": found_skills,
+            "readability": readability_analysis,
+            "word_count": len(resume_text.split()),
+        }
+
+        # Evidence-Backed Cover Letter & Talking Points (Issue #143)
+        cover_letter = generate_cover_letter(
+            resume_text=resume_text,
+            found_skills=found_skills,
+            resume_sections=resume_sections,
+            job_match=job_match,
+            job_description=job_description,
+        )
 
         # Results for the PDF report (sent back by the Download button)
         report = {
@@ -205,23 +346,43 @@ def analyze():
             "breakdown": score_breakdown,
             "skills": found_skills,
             "suggestions": suggestions,
+            "interview_prep": interview_prep,
+            "multilingual": multilingual_analysis,
+            "ats_audit": ats_audit,
             "section_quality": section_quality,
             "project_analysis": project_analysis,
             "action_verbs": action_verb_analysis,
             "readability": readability_analysis,
             "timeline": timeline_analysis,
+            "impact_analysis": impact_analysis,
             "certifications": certifications,
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
             "duplicate_analysis": duplicate_analysis,
             "skill_gap": skill_gap,
+            "seniority_analysis": seniority_analysis,
             "roadmap": roadmap,
+        }
+        multi_role_report = {
+            "score": resume_score,
+            "multi_role_match": multi_role_match,
+        }
+        anonymized = anonymize_resume(resume_text, resume_sections, found_skills)
+        blind_report = {
+            "score": resume_score,
+            "skills": found_skills,
+            "anonymized": anonymized,
         }
 
 
         print("\n========== RESUME ANALYSIS ==========")
+        print("DETECTED LANGUAGE:", multilingual_analysis["language"]["name"])
         print("DETECTED SKILLS:", found_skills)
+        if multi_role_match and multi_role_match.get("has_roles"):
+            print("MULTI-ROLE EVALUATED:", multi_role_match.get("total_roles_evaluated"))
+        print("INTERVIEW QUESTIONS:", interview_prep.get("total_questions"), interview_prep.get("candidate_level"))
+        print("ATS AUDIT SCORE:", ats_audit.get("overall_score"), ats_audit.get("layout_type"))
         print("SECTION QUALITY:", section_quality.get("summary", {}).get("overall_quality"))
         print("PROJECTS STATUS:", project_analysis.get("overall_status"))
         print("ACTION VERBS COUNT:", action_verb_analysis.get("total_action_verbs"))
@@ -260,12 +421,18 @@ def analyze():
                 "action_verbs": action_verb_analysis,
                 "readability": readability_analysis,
                 "timeline": timeline_analysis,
+                "impact_analysis": impact_analysis,
+            "impact_analysis": impact_analysis,
                 "certifications": certifications,
                 "achievements": achievements,
                 "duplicate_analysis": duplicate_analysis,
                 "skill_gap": skill_gap,
+                "seniority_analysis": seniority_analysis,
                 "roadmap": roadmap,
+                "roadmap_id": roadmap_id,
                 "resume_sections": resume_sections,
+                "extracted_links": extracted_links,
+                "section_evidence": section_evidence,
                 "report": report,
             }), 200
 
@@ -287,20 +454,34 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            cover_letter=cover_letter,
+            cover_letter_json=json.dumps(cover_letter),
+            interview_prep=interview_prep,
+            multilingual_analysis=multilingual_analysis,
+            ats_audit=ats_audit,
             section_quality=section_quality,
             project_analysis=project_analysis,
             action_verb_analysis=action_verb_analysis,
             readability_analysis=readability_analysis,
             timeline_analysis=timeline_analysis,
+            impact_analysis=impact_analysis,
             resume_sections=resume_sections,
+            section_evidence=section_evidence,
             certifications=certifications,
             achievements=achievements,
             job_match=job_match,
             duplicate_analysis=duplicate_analysis,
             skill_gap=skill_gap,
+            seniority_analysis=seniority_analysis,
             supported_roles=get_supported_roles(),
             selected_role=target_role,
             roadmap=roadmap,
+            roadmap_id=roadmap_id,
+            anonymized=anonymized,
+            blind_report_json=json.dumps(blind_report),
+            multi_role_match=multi_role_match,
+            multi_role_report_json=json.dumps(multi_role_report),
+            extracted_links=extracted_links,
             report_json=json.dumps(report)
         )
 
@@ -364,6 +545,78 @@ def analyze():
             pass
 
 
+@app.route("/compare", methods=["GET", "POST"])
+def compare():
+    context = {
+        "max_job_length": MAX_JOB_DESCRIPTION_LENGTH,
+        "job_description": "",
+    }
+
+    def upload_error(message, status):
+        page = render_template("compare.html", error=message, **context)
+        return page, status
+
+    if request.method == "GET":
+        return render_template("compare.html", **context)
+
+    job_description = request.form.get("job_description", "").strip()
+    context["job_description"] = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
+    if not job_description:
+        return upload_error("Enter the shared job description.", 400)
+    if len(job_description) > MAX_JOB_DESCRIPTION_LENGTH:
+        return upload_error("The shared job description is too long.", 400)
+
+    uploads = {}
+    for version in ("before", "after"):
+        label = version.title()
+        file = request.files.get(f"{version}_resume")
+        if not file or not file.filename.strip():
+            return upload_error(f"{label} resume: select a file.", 400)
+        extension = os.path.splitext(file.filename)[1].lower()
+        if extension not in ALLOWED_EXTENSIONS:
+            return upload_error(
+                f"{label} resume: upload a PDF or DOCX file.", 415
+            )
+        size = file.stream.seek(0, os.SEEK_END)
+        file.stream.seek(0)
+        if size > MAX_RESUME_BYTES:
+            return upload_error(
+                f"{label} resume: the file exceeds the 10 MB limit.", 413
+            )
+        uploads[version] = (file, extension)
+
+    results = {}
+    for version, (file, extension) in uploads.items():
+        label = version.title()
+        filepath = os.path.join(
+            app.config["UPLOAD_FOLDER"], generate_secure_filename(extension)
+        )
+        try:
+            file.save(filepath)
+            result = analyze_version(filepath, job_description, version)
+            if result is None:
+                return upload_error(
+                    f"{label} resume: no readable text was found.", 422
+                )
+            results[version] = result
+        except (DocxReadError, OCRError) as error:
+            return upload_error(f"{label} resume: {error}", 422)
+        except Exception:
+            app.logger.exception(
+                "Comparison analysis failed for the %s resume", version
+            )
+            return upload_error(
+                f"{label} resume: unable to read or analyze the file.", 422
+            )
+        finally:
+            remove_temp_file(filepath)
+
+    comparison = compare_versions(results["before"], results["after"])
+    return render_template(
+        "compare.html", comparison=comparison, **results, **context
+    )
+
+
 @app.route("/download-report", methods=["POST"])
 @app.route("/api/download-report", methods=["POST"])
 def download_report():
@@ -391,6 +644,130 @@ def download_report():
         download_name="resume-analysis-report.pdf"
     )
 
+
+@app.route("/export-shortlist", methods=["POST"])
+def export_shortlist_route():
+
+    try:
+        if request.is_json:
+            payload = request.get_json(silent=False)
+            candidates = payload.get("candidates")
+            target_role = payload.get("target_role", "")
+            fmt = payload.get("format", "csv")
+        else:
+            candidates = json.loads(request.form["candidates"])
+            target_role = request.form.get("target_role", "")
+            fmt = request.form.get("format", "csv")
+
+        content_bytes, mimetype, download_name = export_shortlist(
+            candidates,
+            fmt=fmt,
+            target_role=target_role,
+        )
+    except Exception as error:
+        print("Shortlist Export Error:", error)
+        return "Unable to export the shortlist report. Check input payload and format.", 400
+
+    return send_file(
+        io.BytesIO(content_bytes),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=download_name,
+    )
+
+
+@app.route("/integrity-check", methods=["POST"])
+@app.route("/api/integrity-check", methods=["POST"])
+def integrity_check_route():
+    """Audit a resume for hidden text / invisible Unicode / injection.
+
+    Accepts JSON {"text": ...}, a form field "text", or an uploaded
+    .docx/.txt file under "resume". Advisory only; never modifies input.
+    """
+    try:
+        text = None
+        docx_bytes = None
+        uploaded = request.files.get("resume")
+        if uploaded is not None and uploaded.filename:
+            ext = os.path.splitext(uploaded.filename)[1].lower()
+            raw = uploaded.read()
+            if ext == ".docx":
+                docx_bytes = raw
+            elif ext == ".txt":
+                text = raw.decode("utf-8", errors="replace")
+            else:
+                return jsonify({
+                    "error": "Upload a .docx or .txt file, or send resume text."
+                }), 400
+        elif request.is_json:
+            payload = request.get_json(silent=True) or {}
+            text = payload.get("text")
+        else:
+            text = request.form.get("text")
+        result = audit_resume_integrity(text=text, docx_bytes=docx_bytes)
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except Exception as error:
+        print("Integrity Check Error:", error)
+        return jsonify({
+            "error": "Unable to audit this resume. Check the input and try again."
+        }), 400
+    return jsonify(result)
+
+@app.route("/download-cover-letter", methods=["POST"])
+def download_cover_letter():
+
+    try:
+        cover_letter_data = json.loads(request.form["cover_letter"])
+        fmt = request.form.get("format", "txt")
+        file_bytes, mimetype, download_name = export_cover_letter(cover_letter_data, fmt=fmt)
+    except Exception as error:
+        print("Cover Letter Export Error:", error)
+        return "Unable to export the cover letter. Please analyze your resume again.", 400
+
+    return send_file(
+        io.BytesIO(file_bytes),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=download_name,
+    )
+
+
+@app.route("/download-multi-role-report", methods=["POST"])
+def download_multi_role_report():
+
+    try:
+        payload = json.loads(request.form["multi_role_report"])
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid multi-role report payload.")
+        multi_role_data = payload.get("multi_role_match") if "multi_role_match" in payload else payload
+        if not isinstance(multi_role_data, dict):
+            raise ValueError("Missing multi_role_match data.")
+        pdf_bytes = build_multi_role_pdf(multi_role_data, resume_score=payload.get("score"))
+    except Exception as error:
+        print("Multi-Role Report Error:", error)
+        return "Unable to create the multi-role report. Please analyze your resume again.", 400
+    return send_file(
+        io.BytesIO(pdf_bytes), mimetype="application/pdf", as_attachment=True,
+        download_name="multi-role-comparison-report.pdf",
+    )
+
+
+@app.route("/download-blind-resume", methods=["POST"])
+def download_blind_resume():
+
+    try:
+        payload = json.loads(request.form["blind_report"])
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid blind screening payload.")
+        pdf_bytes = build_blind_screening_pdf(payload)
+    except Exception as error:
+        print("Blind Report Error:", error)
+        return "Unable to create the blind-screening report. Please analyze your resume again.", 400
+    return send_file(
+        io.BytesIO(pdf_bytes), mimetype="application/pdf", as_attachment=True,
+        download_name="blind-screening-resume.pdf",
+    )
 
 @app.route("/download-txt-report", methods=["POST"])
 @app.route("/api/download-txt-report", methods=["POST"])
@@ -455,6 +832,16 @@ def handle_method_not_allowed(error):
 
 @app.errorhandler(413)
 def handle_payload_too_large(error):
+    if request.endpoint == "compare":
+        return render_template(
+            "compare.html",
+            error=(
+                "Before and After resumes exceed the combined upload limit. "
+                "Select files of 10 MB or less each."
+            ),
+            max_job_length=MAX_JOB_DESCRIPTION_LENGTH,
+            job_description="",
+        ), 413
     return format_error_response(
         message="File size exceeds the 10 MB limit. Please upload a smaller file.",
         status_code=413,
@@ -473,57 +860,220 @@ def handle_server_error(error):
         request=request,
         legacy_200_for_html=False,
     )
-@app.route("/roadmap", methods=["GET"])
-def view_roadmap():
-    """View the interactive resume improvement roadmap for the current session."""
-    roadmap = session.get("roadmap")
-    if not roadmap:
-        return redirect("/")
-
-    return render_template("roadmap.html", roadmap=roadmap)
 
 
-@app.route("/roadmap/toggle", methods=["POST"])
+def current_roadmap():
+    migrate_legacy_roadmap()
+    if session.get("roadmap_id"):
+        return roadmap_store().get(session.get("roadmap_owner"), session["roadmap_id"])
+    return None
+
+
+def roadmap_store():
+    return RoadmapStore(app.config["ROADMAP_DATABASE"])
+
+
+def save_new_roadmap(roadmap):
+    owner = session.get("roadmap_owner") or secrets.token_urlsafe(24)
+    roadmap_id = roadmap_store().create(owner, roadmap)
+    session["roadmap_owner"] = owner
+    session["roadmap_id"] = roadmap_id
+    return roadmap_id
+
+
+def migrate_legacy_roadmap():
+    legacy_roadmap = session.get("roadmap")
+    if legacy_roadmap:
+        # Move the legacy roadmap and saved progress out of the cookie.
+        completed_ids = session.get("completed_tasks")
+        if completed_ids is not None:
+            calculate_roadmap_progress(legacy_roadmap, completed_ids)
+        save_new_roadmap(legacy_roadmap)
+        session.pop("roadmap")
+        session.pop("completed_tasks", None)
+
+
+@app.get("/roadmap")
+@app.get("/roadmap/<roadmap_id>")
+def view_roadmap(roadmap_id=None):
+    """Open a roadmap owned by the current session."""
+    if roadmap_id is None:
+        migrate_legacy_roadmap()
+        latest_id = session.get("roadmap_id")
+        if latest_id:
+            return redirect(url_for("view_roadmap", roadmap_id=latest_id))
+        return redirect(url_for("home"))
+
+    owner = session.get("roadmap_owner")
+    roadmap = roadmap_store().get(owner, roadmap_id) if owner else None
+    if roadmap is None:
+        abort(404)
+
+    return render_template(
+        "roadmap.html", roadmap=roadmap, roadmap_id=roadmap_id
+    )
+
+
+@app.post("/roadmap/toggle")
 def toggle_roadmap_task():
-    """Toggle a roadmap task's completed state and update session progress."""
-    roadmap = session.get("roadmap")
-    if not roadmap:
-        return jsonify({"error": "No roadmap in session"}), 404
+    """Save one task update on the roadmap named by the caller."""
+    data = request.form
+    if request.is_json:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(status="error", code="INVALID_REQUEST"), 400
 
-    data = request.get_json(silent=True) or request.form
+    roadmap_id = data.get("roadmap_id")
     task_id = data.get("task_id")
     completed = data.get("completed")
 
-    valid_task_ids = {t.get("id") for t in roadmap.get("all_tasks", []) if t.get("id")}
-    if not task_id or task_id not in valid_task_ids:
-        return jsonify({
-            "status": "error",
-            "error": "Invalid or missing roadmap task_id.",
-            "code": "INVALID_TASK_ID",
-        }), 400
+    if not isinstance(roadmap_id, str) or not roadmap_id:
+        return jsonify(status="error", code="INVALID_ROADMAP_ID"), 400
+    if not isinstance(task_id, str) or not task_id:
+        return jsonify(status="error", code="INVALID_TASK_ID"), 400
+    if not request.is_json and completed in ("true", "false", "1", "0"):
+        completed = completed in ("true", "1")
+    if not isinstance(completed, bool):
+        return jsonify(status="error", code="INVALID_COMPLETED"), 400
 
-    if isinstance(completed, str):
-        completed = completed.lower() in ("true", "1", "yes")
-    completed = bool(completed)
+    owner = session.get("roadmap_owner")
+    try:
+        roadmap = (
+            roadmap_store().set_completed(
+                owner, roadmap_id, task_id, completed
+            )
+            if owner else None
+        )
+    except KeyError:
+        return jsonify(status="error", code="INVALID_TASK_ID"), 400
+    except (OSError, sqlite3.Error):
+        app.logger.exception("Could not save roadmap progress")
+        return jsonify(status="error", code="ROADMAP_SAVE_FAILED"), 503
 
-    completed_tasks = set(session.get("completed_tasks", []))
-    if completed:
-        completed_tasks.add(task_id)
-    else:
-        completed_tasks.discard(task_id)
+    if roadmap is None:
+        return jsonify(status="error", code="ROADMAP_NOT_FOUND"), 404
 
-    session["completed_tasks"] = list(completed_tasks)
-    roadmap = calculate_roadmap_progress(roadmap, completed_tasks)
-    session["roadmap"] = roadmap
+    return jsonify(
+        status="success",
+        task_id=task_id,
+        completed=completed,
+        completed_task_ids=[
+            task["id"] for task in roadmap["all_tasks"] if task["completed"]
+        ],
+        completed_tasks=roadmap["completed_tasks"],
+        total_tasks=roadmap["total_tasks"],
+        completion_percentage=roadmap["completion_percentage"],
+    )
 
-    return jsonify({
-        "status": "success",
-        "task_id": task_id,
-        "completed": completed,
-        "completed_tasks": roadmap["completed_tasks"],
-        "total_tasks": roadmap["total_tasks"],
-        "completion_percentage": roadmap["completion_percentage"],
-    })
+
+def _extract_uploaded_resume_text(uploaded_file) -> str:
+    """Safely save, extract text from, and remove a temporary uploaded resume file."""
+    filename = uploaded_file.filename or ""
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise ValueError(f"Unsupported file type '{ext}'. Upload PDF or DOCX.")
+    tmp_path = os.path.join(app.config["UPLOAD_FOLDER"], generate_secure_filename(ext))
+    uploaded_file.save(tmp_path)
+    try:
+        return extract_resume_text(tmp_path)
+    finally:
+        remove_temp_file(tmp_path)
+
+
+@app.route("/compare", methods=["GET", "POST"])
+def compare_resumes():
+    """Compare two resume versions or benchmark a revised upload against the active session."""
+    baseline_session = session.get("last_analysis_snapshot")
+
+    if request.method == "GET":
+        return render_template(
+            "compare.html",
+            comparison=None,
+            comparison_json="",
+            has_session_baseline=bool(baseline_session),
+            error=None,
+        )
+
+    try:
+        if request.is_json and request.json:
+            text_a = str(request.json.get("baseline_text") or "")
+            text_b = str(request.json.get("revised_text") or "")
+            if not text_a.strip() and baseline_session:
+                snap_a = dict(baseline_session)
+                snap_a["roadmap"] = current_roadmap()
+            else:
+                snap_a = build_analysis_snapshot(text_a)
+            snap_b = build_analysis_snapshot(text_b)
+        else:
+            file_a = request.files.get("resume_a")
+            file_b = request.files.get("resume_b")
+            if not file_b or not file_b.filename:
+                raise ValueError("Please upload a revised resume (Version B) to compare.")
+
+            if file_a and file_a.filename:
+                text_a = _extract_uploaded_resume_text(file_a)
+                snap_a = build_analysis_snapshot(text_a)
+            elif baseline_session:
+                snap_a = dict(baseline_session)
+                snap_a["roadmap"] = current_roadmap()
+            else:
+                raise ValueError("Please upload an original resume (Version A) or analyze a resume first.")
+
+            text_b = _extract_uploaded_resume_text(file_b)
+            snap_b = build_analysis_snapshot(text_b)
+
+        comparison = compare_resume_analyses(snap_a, snap_b)
+        if wants_json_response(request):
+            return jsonify({"status": "success", "comparison": comparison}), 200
+
+        return render_template(
+            "compare.html",
+            comparison=comparison,
+            comparison_json=json.dumps(comparison),
+            has_session_baseline=bool(baseline_session),
+            error=None,
+        )
+    except Exception as exc:
+        if wants_json_response(request):
+            return jsonify({"status": "error", "error": str(exc)}), 400
+        return render_template(
+            "compare.html",
+            comparison=None,
+            comparison_json="",
+            has_session_baseline=bool(baseline_session),
+            error=str(exc),
+        ), 400
+
+
+@app.route("/download-comparison-report", methods=["POST"])
+def download_comparison_report():
+    """Export the comparison progress report as PDF or TXT."""
+    raw_json = request.form.get("comparison_json") or (request.json.get("comparison_json") if request.is_json and request.json else "")
+    fmt = (request.form.get("format") or (request.json.get("format") if request.is_json and request.json else "pdf") or "pdf").lower()
+    try:
+        comparison = json.loads(raw_json) if isinstance(raw_json, str) and raw_json.strip() else {}
+    except json.JSONDecodeError:
+        return jsonify({"error": "Invalid comparison payload"}), 400
+
+    if not comparison:
+        return jsonify({"error": "Missing comparison payload"}), 400
+
+    if fmt == "txt":
+        txt_body = build_comparison_txt_report(comparison)
+        return send_file(
+            io.BytesIO(txt_body.encode("utf-8")),
+            mimetype="text/plain",
+            as_attachment=True,
+            download_name="resume_comparison_report.txt",
+        )
+
+    pdf_bytes = build_comparison_report(comparison)
+    return send_file(
+        io.BytesIO(pdf_bytes),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name="resume_comparison_report.pdf",
+    )
 
 
 if __name__ == "__main__":

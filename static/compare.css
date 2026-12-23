@@ -1,0 +1,71 @@
+.comparison {
+    width: min(100% - 2rem, 68rem);
+    margin: 2rem auto;
+    overflow-wrap: anywhere;
+}
+
+.comparison-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+    gap: 1.5rem;
+}
+
+.comparison form,
+.comparison section {
+    margin-block: 1.5rem;
+}
+
+.comparison label,
+.comparison textarea {
+    display: block;
+    margin-block: .5rem;
+}
+
+.comparison textarea,
+.comparison input[type="file"],
+.comparison table {
+    width: 100%;
+}
+
+.comparison textarea {
+    color: inherit;
+    background: transparent;
+    padding: .5rem;
+}
+
+.comparison button {
+    padding: .5rem 1rem;
+}
+
+.comparison th,
+.comparison td {
+    text-align: left;
+    padding: .5rem;
+    border-bottom: 1px solid currentColor;
+}
+
+.comparison a {
+    color: inherit;
+    text-decoration: underline;
+}
+
+.comparison li {
+    margin: .4rem 0 .4rem 1.25rem;
+}
+
+.comparison-excerpt {
+    margin-block: .75rem;
+    padding: .75rem;
+    scroll-margin-top: 1rem;
+}
+
+.comparison-excerpt:target,
+.comparison :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.comparison blockquote {
+    margin: .25rem 0 0;
+    white-space: pre-wrap;
+}

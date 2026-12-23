@@ -29,6 +29,15 @@
     </div>
 
     <span class="tag">✦ AI RESUME ANALYZER</span>
+    {% if multilingual_analysis and multilingual_analysis.language %}
+    <span class="tag" style="margin-left: 8px; background: #eefbf4; color: #1b8748; border: 1px solid #c6f0d6;">
+        🌐 Language: {{ multilingual_analysis.language.name }}
+        {% if multilingual_analysis.language.native_name != multilingual_analysis.language.name %}
+            ({{ multilingual_analysis.language.native_name }})
+        {% endif %}
+        &middot; {{ (multilingual_analysis.language.confidence * 100)|round|int }}%
+    </span>
+    {% endif %}
 
     <h1>Your Resume Analysis</h1>
 
@@ -46,6 +55,23 @@
     #}
     {% set score = [[resume_score|int, 0]|max, 100]|min %}
 
+    {% if section_evidence %}
+    <section class="result-card" aria-label="Resume evidence locations">
+      <h2>Where the text came from</h2>
+      <p>Locations refer to extracted text. PDF coordinates and OCR confidence are unknown.</p>
+      {% for section, references in section_evidence.items() if references %}
+      <details><summary>{{ section|replace('_', ' ')|title }} ({{ references|length }} references)</summary>
+        <ul>{% for ref in references %}<li>
+          {{ ref.block_id }} · {{ ref.method }}
+          {% if ref.location.page %} · page {{ ref.location.page }}{% endif %}
+          {% if ref.location.header %} · header {{ ref.location.header }}{% endif %}
+          {% if ref.location.table %} · table {{ ref.location.table }}, row {{ ref.location.row }}, cell {{ ref.location.cell }}{% endif %}
+          {% if ref.location.paragraph %} · paragraph {{ ref.location.paragraph }}{% endif %}
+        </li>{% endfor %}</ul>
+      </details>
+      {% endfor %}
+    </section>
+    {% endif %}
     <section class="result-card score-card">
 
         <h2>Overall Resume Score</h2>
@@ -192,6 +218,48 @@
 
 
 
+    {% if impact_analysis and impact_analysis.total_bullets > 0 %}
+    <!-- Quantifiable Impact & Achievement Metrics (Issue #108) -->
+    <section class="result-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 18px;">Quantifiable Impact &amp; XYZ Analysis</h2>
+            <span class="tag">{{ impact_analysis.overall_impact_score }}/100 &middot; {{ impact_analysis.impact_density_ratio }}% Density</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; font-size: 14px;">
+            <span class="skill-tag">Strong XYZ/STAR: {{ impact_analysis.tier_counts['Strong XYZ / STAR'] }}</span>
+            <span class="skill-tag">Partial: {{ impact_analysis.tier_counts['Partial / Semi-Quantified'] }}</span>
+            <span class="skill-tag">Passive: {{ impact_analysis.tier_counts['Passive / Duty-Based'] }}</span>
+        </div>
+        {% if impact_analysis.rewrite_suggestions %}
+        <ul style="margin: 8px 0 0 18px; font-size: 13px;">
+            {% for tip in impact_analysis.rewrite_suggestions %}
+            <li>{{ tip }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if seniority_analysis and seniority_analysis.entries_count > 0 %}
+    <!-- Career Seniority & Net Tenure (Issue #109) -->
+    <section class="result-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 18px;">Career Seniority &amp; Progression</h2>
+            <span class="tag">{{ seniority_analysis.seniority_tier }}</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; font-size: 14px;">
+            <span class="skill-tag">Net Experience: {{ seniority_analysis.net_formatted }}</span>
+            <span class="skill-tag">Full-Time: {{ seniority_analysis.full_time_formatted }}</span>
+            <span class="skill-tag">Internships: {{ seniority_analysis.internship_formatted }}</span>
+            <span class="skill-tag">Velocity Score: {{ seniority_analysis.career_velocity_score }}/100</span>
+            <span class="skill-tag">Promotions: {{ seniority_analysis.promotions|length }}</span>
+        </div>
+        {% if seniority_analysis.role_alignment and seniority_analysis.role_alignment.warning %}
+        <p style="margin-top: 10px; font-size: 13px;">{{ seniority_analysis.role_alignment.warning }}</p>
+        {% endif %}
+    </section>
+    {% endif %}
+
     <!-- Detected Skills -->
     <section class="result-card">
 
@@ -208,6 +276,42 @@
             {% endfor %}
 
         </div>
+
+        {% if multilingual_analysis and (multilingual_analysis.translated_skill_previews or multilingual_analysis.header_mappings or multilingual_analysis.language.is_multilingual) %}
+        <div style="margin-top: 20px; border-top: 1px dashed #e4dcff; padding-top: 14px;">
+            <h3 class="ats-subheading" style="margin-top: 0;">Multilingual Normalization &amp; Translated Previews</h3>
+            <p class="ats-note">
+                Detected Language: <strong>{{ multilingual_analysis.language.name }}</strong>
+                &middot; Method: {{ multilingual_analysis.language.detection_method }}
+                {% if multilingual_analysis.fallback_used %}
+                    (cross-lingual lexicon active; optional translation/embedding fallback ready)
+                {% endif %}
+            </p>
+
+            {% if multilingual_analysis.translated_skill_previews %}
+            <p style="font-size: 13px; font-weight: 600; color: #7054d9; margin: 10px 0 6px;">Translated Skill Previews</p>
+            <div class="skill-list">
+                {% for preview in multilingual_analysis.translated_skill_previews %}
+                    <span class="skill-tag semantic">
+                        "{{ preview.original_term }}" &rarr; {{ preview.canonical_skill }}
+                        <small>({{ preview.source_language }})</small>
+                    </span>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if multilingual_analysis.header_mappings %}
+            <p style="font-size: 13px; font-weight: 600; color: #7054d9; margin: 12px 0 6px;">Normalized Section Headers</p>
+            <div class="skill-list">
+                {% for hm in multilingual_analysis.header_mappings %}
+                    <span class="skill-tag">
+                        "{{ hm.original_header }}" &rarr; {{ hm.canonical_title }}
+                    </span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
 
     </section>
 
@@ -747,6 +851,89 @@
 
     </section>
 
+
+    <!-- ATS Structural Compliance Auditor -->
+    {% if ats_audit %}
+    <section class="result-card">
+        <h2>ATS Structural Compliance Audit</h2>
+
+        <p class="ats-note">
+            Deep structural audit of layout flow, table/text-box usage, font encoding, and section heading standardness for legacy ATS parsers (Workday, Taleo, Greenhouse).
+        </p>
+
+        <p class="ats-rating">
+            <strong>{{ ats_audit.overall_score }}% Compatible</strong>
+            &middot; {{ ats_audit.compliance_rating }}
+            &middot; Format: {{ ats_audit.file_format }}
+            &middot; Layout: {{ ats_audit.layout_type }}
+        </p>
+
+        {% for category, item in ats_audit.breakdown.items() %}
+        <div class="score-row">
+            <div class="score-label">
+                <span>{{ category }}</span>
+                <strong>{{ item.score }} / {{ item.max }} ({{ item.percentage }}%)</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ item.percentage }}"></div>
+            </div>
+        </div>
+        {% endfor %}
+
+        <h3 class="ats-subheading">Structural Telemetry</h3>
+        <div class="skill-list">
+            <span class="skill-tag">Pages: {{ ats_audit.layout_metrics.page_count }}</span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.multi_column_pages %}missing{% endif %}">
+                Multi-Column Pages: {{ ats_audit.layout_metrics.multi_column_pages|length }}
+            </span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.table_count > 0 %}missing{% endif %}">
+                Tables Detected: {{ ats_audit.layout_metrics.table_count }}
+            </span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.text_box_count > 0 %}missing{% endif %}">
+                Text Boxes: {{ ats_audit.layout_metrics.text_box_count }}
+            </span>
+            <span class="skill-tag {% if ats_audit.layout_metrics.image_count > 0 %}missing{% endif %}">
+                Embedded Images: {{ ats_audit.layout_metrics.image_count }}
+            </span>
+        </div>
+
+        {% if ats_audit.problematic_elements %}
+        <h3 class="ats-subheading">Problematic Elements Highlighted</h3>
+        {% for item in ats_audit.problematic_elements %}
+            <div class="suggestion" style="border-left-color: {% if item.severity == 'high' %}#d94545{% else %}#eab308{% endif %};">
+                <strong>[{{ item.severity|upper }}] {{ item.element }}</strong>
+                <small style="color: #777;">({{ item.location }})</small><br>
+                {{ item.detail }}
+                {% if item.recommendation %}
+                    <div style="margin-top: 4px; font-size: 12px; color: #7054d9;">
+                        <strong>Fix:</strong> {{ item.recommendation }}
+                    </div>
+                {% endif %}
+            </div>
+        {% endfor %}
+        {% else %}
+        <div class="suggestion" style="margin-top: 16px;">
+            ✦ No structural blockers detected. Document layout, fonts, and headers are clean for automated ATS ingestion.
+        </div>
+        {% endif %}
+
+        {% if ats_audit.fonts_detected.standard or ats_audit.fonts_detected.non_standard %}
+        <h3 class="ats-subheading">Font Audit</h3>
+        <div class="skill-list">
+            {% for f in ats_audit.fonts_detected.standard %}
+                <span class="skill-tag">✓ {{ f }}</span>
+            {% endfor %}
+            {% for f in ats_audit.fonts_detected.non_standard %}
+                <span class="skill-tag missing">✗ {{ f }} (Non-Standard)</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+        <h3 class="ats-subheading">Ingestion Recommendations</h3>
+        {% for tip in ats_audit.recommendations %}
+            <div class="suggestion">{{ tip }}</div>
+        {% endfor %}
+    </section>
+    {% endif %}
 
     <!-- Resume Section Quality Analysis -->
     {% if section_quality %}
@@ -1290,12 +1477,261 @@
             {% endif %}
         {% endif %}
 
+        {% if job_match.jd_details and (job_match.jd_details.seniority_level != 'Unspecified' or job_match.jd_details.min_experience_years is not none or job_match.jd_details.education_requirements) %}
+        <div class="skill-list" style="margin: 12px 0;">
+            {% if job_match.jd_details.seniority_level != 'Unspecified' %}
+                <span class="skill-tag">Level: {{ job_match.jd_details.seniority_level }}</span>
+            {% endif %}
+            {% if job_match.jd_details.min_experience_years is not none %}
+                <span class="skill-tag">Min Experience: {{ job_match.jd_details.min_experience_years }}+ yrs</span>
+            {% endif %}
+            {% for edu in job_match.jd_details.education_requirements %}
+                <span class="skill-tag">🎓 {{ edu }}</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if job_match.nice_to_have_skills %}
+        <p class="ats-note">
+            <strong>Weighted Priority:</strong>
+            Must-Have Skills Matched: {{ job_match.matching_required_skills|length }} / {{ job_match.must_have_skills|length }}
+            &middot;
+            Nice-to-Have Skills Matched: {{ job_match.matching_preferred_skills|length }} / {{ job_match.nice_to_have_skills|length }}
+        </p>
+        {% endif %}
+
+        <p class="ats-note" style="margin-top: 20px; font-style: italic; border-top: 1px solid #eeedf6; padding-top: 12px;">
         <p class="ats-note" style="margin-top: 20px; font-style: italic; border-top: 1px solid var(--border, #eeedf6); padding-top: 12px;">
             ✦ {{ job_match.disclaimer }}
         </p>
     </section>
     {% endif %}
 
+
+    <!-- Evidence-Backed Cover Letter & Talking Points Generator -->
+    {% if cover_letter and cover_letter.has_content %}
+    <section class="result-card" id="coverLetterCard">
+        <h2>Evidence-Backed Cover Letter &amp; Talking Points</h2>
+
+        <p class="ats-note">
+            Structured draft and talking points grounded deterministically in your matched skills, quantified achievements, and top projects for
+            <strong>{{ cover_letter.target_role }}</strong>
+            {% if cover_letter.target_company != '[Company Name]' %}
+                at <strong>{{ cover_letter.target_company }}</strong>
+            {% endif %}.
+        </p>
+
+        {% if cover_letter.matched_skills_used %}
+        <div class="skill-list" style="margin-bottom: 14px;">
+            {% for sk in cover_letter.matched_skills_used %}
+                <span class="skill-tag">✓ {{ sk }}</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if cover_letter.talking_points %}
+        <h3 class="ats-subheading">Key Talking Points</h3>
+        {% for tp in cover_letter.talking_points %}
+            <div class="suggestion">
+                <strong>{{ tp.theme }}:</strong> {{ tp.pitch_point }}<br>
+                <small style="color: #777;">Evidence: {{ tp.evidence }}</small>
+            </div>
+        {% endfor %}
+        {% endif %}
+
+        <details open style="margin-top: 16px;">
+            <summary><strong>Preview Tailored Cover Letter Draft</strong></summary>
+            <pre>{{ cover_letter.draft_txt }}</pre>
+        </details>
+
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px;">
+            <form action="/download-cover-letter" method="post">
+                <input type="hidden" name="cover_letter" value="{{ cover_letter_json }}">
+                <input type="hidden" name="format" value="txt">
+                <button type="submit" class="hero-btn" style="background: linear-gradient(120deg, #7155dc, #9c71e7); color: white;">
+                    ⬇ Export as .TXT
+                </button>
+            </form>
+            <form action="/download-cover-letter" method="post">
+                <input type="hidden" name="cover_letter" value="{{ cover_letter_json }}">
+                <input type="hidden" name="format" value="md">
+                <button type="submit" class="hero-btn" style="background: #f0ecff; color: #7054d9; border: 1px solid #dfd7fb;">
+                    ⬇ Export as .MD
+                </button>
+            </form>
+    <!-- Multi-Role Portfolio Matcher -->
+    {% if multi_role_match and multi_role_match.has_roles %}
+    <section class="result-card" id="multiRoleDashboard">
+        <h2>Multi-Role Portfolio Matcher</h2>
+
+        <p class="ats-note">
+            Comparative compatibility ranking across <strong>{{ multi_role_match.total_roles_evaluated }}</strong> target role{% if multi_role_match.total_roles_evaluated != 1 %}s{% endif %}, skill overlap matrix, and strategic upskilling recommendations.
+        </p>
+
+        <h3 class="ats-subheading">Role Fit Ranking</h3>
+        {% for role in multi_role_match.ranked_roles %}
+        <div class="score-row" style="padding: 12px 14px; border: 1px solid #ece8f8; border-radius: 12px; margin-bottom: 12px;">
+            <div class="score-label">
+                <span>
+                    <strong>#{{ role.rank }} {{ role.role_name }}</strong>
+                    &middot; <small>{{ role.fit_tier }}</small>
+                    &middot; <small>{{ role.upskilling_effort }}</small>
+                </span>
+                <strong>{{ role.match_percentage }}% Fit ({{ role.total_matching }}/{{ role.total_required }})</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ role.match_percentage }}"></div>
+            </div>
+            <p class="ats-note" style="margin: 8px 0 0;">
+                Keyword Overlap: {{ role.keyword_match_percentage }}%
+                {% if role.semantic_match_percentage is not none %}
+                    &middot; Semantic Similarity: {{ role.semantic_match_percentage }}%
+                {% endif %}
+                {% if role.missing_skills %}
+                    &middot; Missing: {{ role.missing_skills|join(', ') }}
+                {% endif %}
+            </p>
+        </div>
+        {% endfor %}
+
+        <h3 class="ats-subheading">Comparative Compatibility Radar / Chart</h3>
+        <div class="radar-chart-box">
+            <svg id="multiRoleRadarChart" width="420" height="300" viewBox="0 0 420 300"
+                 data-radar='{{ multi_role_match.radar_chart | tojson }}'
+                 aria-label="Comparative Role Compatibility Chart"></svg>
+        </div>
+
+        {% if multi_role_match.strategic_recommendations %}
+        <h3 class="ats-subheading">Strategic Role Recommendations</h3>
+        {% for tip in multi_role_match.strategic_recommendations %}
+            <div class="suggestion">✦ {{ tip }}</div>
+        {% endfor %}
+        {% endif %}
+
+        {% if multi_role_match.skill_matrix %}
+        <h3 class="ats-subheading">Comparative Skill Matrix (Common vs Role-Specific)</h3>
+        <div class="matrix-table-wrap">
+            <table class="skill-matrix-table">
+                <thead>
+                    <tr>
+                        <th>Skill</th>
+                        <th>Scope</th>
+                        <th>Resume</th>
+                        {% for role in multi_role_match.ranked_roles %}
+                            <th>{{ role.role_name }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in multi_role_match.skill_matrix %}
+                    <tr>
+                        <td><strong>{{ row.skill }}</strong></td>
+                        <td>
+                            <span class="skill-tag" style="padding: 2px 8px; font-size: 11px;">
+                                {{ 'Common' if row.is_common else 'Role-Specific' }}
+                            </span>
+                        </td>
+                        <td>{{ '✓ Have' if row.candidate_has else '✗ Gap' }}</td>
+                        {% for role in multi_role_match.ranked_roles %}
+                            {% set st = row.role_status.get(role.role_name, 'not_required') %}
+                            <td class="matrix-cell-{{ 'na' if st == 'not_required' else st }}">
+                                {% if st == 'matched' %}✓ Match
+                                {% elif st == 'semantic' %}~ Related
+                                {% elif st == 'missing' %}✗ Missing
+                                {% else %}&mdash;{% endif %}
+                            </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+
+        <div style="margin-top: 18px;">
+            <form action="/download-multi-role-report" method="post">
+                <input type="hidden" name="multi_role_report" value="{{ multi_role_report_json }}">
+                <button type="submit" class="hero-btn" style="background: linear-gradient(120deg, #7155dc, #9c71e7); color: white;">
+                    ⬇ Download Multi-Role Comparison PDF
+                </button>
+            </form>
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- Dynamic Interview Question Generator -->
+    {% if interview_prep and interview_prep.questions %}
+    <section class="result-card" id="interviewPrepCard">
+        <h2>Tailored Interview Preparation</h2>
+
+        <p class="ats-note">
+            Custom questions dynamically generated from your extracted projects, technologies, and job requirements.
+            Inferred seniority profile: <strong>{{ interview_prep.candidate_level }}</strong>
+            &middot; {{ interview_prep.total_questions }} questions
+        </p>
+
+        <div class="skill-list" style="margin-top: 10px;">
+            {% for diff_name, diff_list in interview_prep.grouped_by_difficulty.items() %}
+                <span class="skill-tag">{{ diff_name }}: {{ diff_list|length }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="interview-controls" aria-label="Filter interview questions">
+            <strong style="font-size: 12px; margin-right: 4px;">Difficulty:</strong>
+            <button type="button" class="filter-pill active" data-filter-type="difficulty" data-filter-value="all">All</button>
+            <button type="button" class="filter-pill" data-filter-type="difficulty" data-filter-value="Junior">Junior</button>
+            <button type="button" class="filter-pill" data-filter-type="difficulty" data-filter-value="Mid-Level">Mid-Level</button>
+            <button type="button" class="filter-pill" data-filter-type="difficulty" data-filter-value="Senior/Lead">Senior/Lead</button>
+        </div>
+
+        <div class="interview-controls" style="margin-top: -8px;" aria-label="Filter interview categories">
+            <strong style="font-size: 12px; margin-right: 4px;">Category:</strong>
+            <button type="button" class="filter-pill active" data-filter-type="category" data-filter-value="all">All</button>
+            <button type="button" class="filter-pill" data-filter-type="category" data-filter-value="deep_dive_technical">Deep-Dive Technical</button>
+            <button type="button" class="filter-pill" data-filter-type="category" data-filter-value="skill_gap_probe">Skill-Gap Probe</button>
+            <button type="button" class="filter-pill" data-filter-type="category" data-filter-value="behavioral_scenario">Behavioral / Scenario</button>
+        </div>
+
+        <div class="interview-accordion" id="interviewAccordion">
+            {% for q in interview_prep.questions %}
+            <div class="accordion-item{% if loop.first %} open{% endif %}"
+                 data-difficulty="{{ q.difficulty }}"
+                 data-category="{{ q.category }}">
+                <button type="button"
+                        class="accordion-trigger"
+                        aria-expanded="{{ 'true' if loop.first else 'false' }}"
+                        aria-controls="panel-{{ q.id }}">
+                    <div>
+                        <div class="accordion-badges">
+                            <span class="skill-tag" style="padding: 3px 10px; font-size: 11px;">{{ q.category_label }}</span>
+                            <span class="skill-tag semantic" style="padding: 3px 10px; font-size: 11px;">{{ q.difficulty }}</span>
+                            {% for tag in q.focus_tags[:3] %}
+                                <span class="skill-tag" style="padding: 3px 9px; font-size: 11px; opacity: 0.85;">{{ tag }}</span>
+                            {% endfor %}
+                        </div>
+                        <div class="accordion-question-text">{{ loop.index }}. {{ q.question }}</div>
+                    </div>
+                    <span class="accordion-chevron" aria-hidden="true">▼</span>
+                </button>
+
+                <div class="accordion-panel" id="panel-{{ q.id }}">
+                    <p style="margin-top: 12px;">
+                        <strong>Why this is asked:</strong> {{ q.why_asked }}
+                    </p>
+                    <p style="margin-top: 10px;">
+                        <strong>Sample Discussion Points / Expected Answer Rubric:</strong>
+                    </p>
+                    <ul class="accordion-rubric-list">
+                        {% for point in q.discussion_points %}
+                            <li>{{ point }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
 
     <!-- Resume Improvement Roadmap -->
     {% if roadmap %}
@@ -1306,7 +1742,7 @@
                 <span class="tag" style="background: var(--surface-soft, #f3f0fc); color: var(--accent, #7054d9); font-weight: 600;">
                     3-Phase Action Plan
                 </span>
-                <a href="/roadmap" class="back-link" style="font-size: 12px; margin: 0;">Open Full View ↗</a>
+                <a href="{{ url_for('view_roadmap', roadmap_id=roadmap_id) }}" class="back-link" style="font-size: 12px; margin: 0;">Open Full View ↗</a>
             </div>
         </div>
 
@@ -1351,7 +1787,9 @@
                     <label class="task-card" id="card_{{ task.id }}" style="display: flex; gap: 12px; align-items: flex-start; padding: 12px; background: var(--surface-soft, #faf9fe); border-radius: 8px; border: 1px solid var(--border, #eef0f6); cursor: pointer; transition: all 0.2s ease;">
                         <input type="checkbox"
                                class="roadmap-task-checkbox"
+                               data-roadmap-id="{{ roadmap_id }}"
                                data-task-id="{{ task.id }}"
+                               data-save-url="{{ url_for('toggle_roadmap_task') }}"
                                data-priority="{{ task.priority }}"
                                {% if task.completed %}checked{% endif %}
                                style="margin-top: 4px; width: 18px; height: 18px; cursor: pointer; accent-color: var(--accent, #7054d9);">
@@ -1370,6 +1808,7 @@
                             <small style="display: inline-block; margin-top: 4px; font-size: 11px; color: var(--accent-text, #7054d9);">
                                 🏷 {{ task.category }}
                             </small>
+                            <p class="roadmap-save-error" role="alert"></p>
                         </div>
                     </label>
                     {% endfor %}
@@ -1414,6 +1853,48 @@
     </section>
     {% endif %}
 
+    <!-- Blind Screening Mode (Bias-Free Anonymized View) -->
+    {% if anonymized %}
+    <section class="result-card" id="blindScreeningCard">
+        <h2>Blind Screening Mode (Bias-Free Anonymized View)</h2>
+
+        <p class="ats-note">
+            Automatically redacts personally identifiable information (PII) and demographic bias proxies while keeping technical skills, achievements, and project details intact.
+        </p>
+
+        <p class="ats-rating">
+            <strong>{{ anonymized.total_redactions }} PII / Bias Marker{% if anonymized.total_redactions != 1 %}s{% endif %} Redacted</strong>
+            &middot;
+            {% if anonymized.skills_intact %}
+                ✓ 100% Technical Skills Preserved ({{ anonymized.preserved_skills|length }})
+            {% else %}
+                Skills Preserved: {{ anonymized.preserved_skills|length }}
+            {% endif %}
+        </p>
+
+        {% if anonymized.redaction_counts %}
+        <div class="skill-list" style="margin-bottom: 16px;">
+            {% for category, count in anonymized.redaction_counts.items() %}
+                <span class="skill-tag">{{ category }}: {{ count }}</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <details open style="margin-bottom: 16px;">
+            <summary><strong>Preview Sanitized Blind-Screening Resume</strong></summary>
+            <pre>{{ anonymized.sanitized_text }}</pre>
+        </details>
+
+        <form action="/download-blind-resume" method="post">
+            <input type="hidden" name="blind_report" value="{{ blind_report_json }}">
+            <button type="submit" class="hero-btn" style="background: linear-gradient(120deg, #7155dc, #9c71e7); color: white;">
+                ⬇ Download Blind-Screening PDF
+            </button>
+        </form>
+    </section>
+    {% endif %}
+
+
     <!-- Original Text -->
     <section class="result-card">
 
@@ -1447,6 +1928,117 @@
         document.querySelectorAll('.progress-fill, .keyword-bar').forEach(bar => {
             bar.style.width = bar.dataset.width + '%';
         });
+
+        // Render SVG Radar Chart (3+ roles) or Comparative Bar Chart (1-2 roles)
+        (function () {
+            const svg = document.getElementById('multiRoleRadarChart');
+            if (!svg || !svg.dataset.radar) return;
+
+            let data;
+            try {
+                data = JSON.parse(svg.dataset.radar);
+            } catch (e) {
+                return;
+            }
+            const axes = data.axes || [];
+            const overall = data.overall_scores || [];
+            const keyword = data.keyword_scores || [];
+            const n = axes.length;
+            if (n === 0) return;
+
+            const ns = 'http://www.w3.org/2000/svg';
+            function el(tag, attrs) {
+                const node = document.createElementNS(ns, tag);
+                Object.entries(attrs || {}).forEach(([k, v]) => node.setAttribute(k, v));
+                return node;
+            }
+
+            if (n >= 3) {
+                const cx = 210, cy = 150, radius = 95;
+                [0.25, 0.5, 0.75, 1.0].forEach(level => {
+                    const pts = axes.map((_, i) => {
+                        const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+                        const r = radius * level;
+                        return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+                    }).join(' ');
+                    svg.appendChild(el('polygon', {
+                        points: pts, fill: 'none', stroke: '#dfd9f3', 'stroke-width': '1'
+                    }));
+                });
+
+                axes.forEach((label, i) => {
+                    const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+                    const x2 = cx + radius * Math.cos(angle);
+                    const y2 = cy + radius * Math.sin(angle);
+                    svg.appendChild(el('line', {
+                        x1: cx, y1: cy, x2: x2.toFixed(1), y2: y2.toFixed(1), stroke: '#dfd9f3', 'stroke-width': '1'
+                    }));
+                    const lx = cx + (radius + 22) * Math.cos(angle);
+                    const ly = cy + (radius + 16) * Math.sin(angle);
+                    const txt = el('text', {
+                        x: lx.toFixed(1), y: ly.toFixed(1),
+                        'text-anchor': 'middle', 'font-size': '11', 'font-weight': '600', fill: '#7054d9'
+                    });
+                    txt.textContent = label.length > 18 ? label.slice(0, 16) + '...' : label;
+                    svg.appendChild(txt);
+                });
+
+                const makePoly = (scores, strokeColor, fillColor) => {
+                    const pts = scores.map((val, i) => {
+                        const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+                        const r = radius * (Math.max(0, Math.min(100, val)) / 100);
+                        return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+                    }).join(' ');
+                    svg.appendChild(el('polygon', {
+                        points: pts, fill: fillColor, stroke: strokeColor, 'stroke-width': '2'
+                    }));
+                };
+
+                makePoly(keyword, '#ec4899', 'rgba(236, 72, 153, 0.16)');
+                makePoly(overall, '#7054d9', 'rgba(112, 84, 217, 0.28)');
+            } else {
+                svg.setAttribute('viewBox', '0 0 420 140');
+                svg.setAttribute('height', '140');
+                axes.forEach((label, i) => {
+                    const y = 30 + i * 52;
+                    const t = el('text', { x: 10, y: y, 'font-size': '12', 'font-weight': '600', fill: '#7054d9' });
+                    t.textContent = `${label} (${overall[i]}%)`;
+                    svg.appendChild(t);
+                    svg.appendChild(el('rect', { x: 10, y: y + 8, width: 390, height: 14, rx: 7, fill: '#ebe7f7' }));
+                    svg.appendChild(el('rect', { x: 10, y: y + 8, width: (390 * overall[i] / 100).toFixed(1), height: 14, rx: 7, fill: '#7054d9' }));
+                });
+            }
+        // Interactive Interview Question Accordion & Filters
+        (function () {
+            const accordion = document.getElementById('interviewAccordion');
+            if (!accordion) return;
+
+            accordion.querySelectorAll('.accordion-trigger').forEach(btn => {
+                btn.addEventListener('click', function () {
+                    const item = btn.closest('.accordion-item');
+                    const isOpen = item.classList.toggle('open');
+                    btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+                });
+            });
+
+            const activeFilters = { difficulty: 'all', category: 'all' };
+            document.querySelectorAll('#interviewPrepCard .filter-pill').forEach(pill => {
+                pill.addEventListener('click', function () {
+                    const type = pill.dataset.filterType;
+                    const value = pill.dataset.filterValue;
+                    activeFilters[type] = value;
+
+                    document.querySelectorAll(`#interviewPrepCard .filter-pill[data-filter-type="${type}"]`)
+                        .forEach(p => p.classList.toggle('active', p === pill));
+
+                    accordion.querySelectorAll('.accordion-item').forEach(item => {
+                        const matchDiff = activeFilters.difficulty === 'all' || item.dataset.difficulty === activeFilters.difficulty;
+                        const matchCat = activeFilters.category === 'all' || item.dataset.category === activeFilters.category;
+                        item.style.display = (matchDiff && matchCat) ? '' : 'none';
+                    });
+                });
+            });
+        })();
     </script>
 </body>
 </html>

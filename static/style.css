@@ -1067,5 +1067,214 @@ button,
   background: rgba(108, 92, 231, 0.1);
   transition: background .2s, border-color .2s;
 }
+
+/* Multi-Role Comparative Skill Matrix & Radar Chart */
+
+.matrix-table-wrap {
+    overflow-x: auto;
+    margin-top: 14px;
+}
+
+.skill-matrix-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.skill-matrix-table th,
+.skill-matrix-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #eae6f5;
+    text-align: left;
+}
+
+.skill-matrix-table th {
+    background: #f6f4ff;
+    color: #5b41bd;
+    font-weight: 600;
+}
+
+.matrix-cell-matched {
+    color: #15803d;
+    font-weight: 600;
+}
+
+.matrix-cell-semantic {
+    color: #0284c7;
+    font-weight: 600;
+}
+
+.matrix-cell-missing {
+    color: #dc2626;
+    font-weight: 600;
+}
+
+.matrix-cell-na {
+    color: #9ca3af;
+}
+
+.radar-chart-box {
+    display: flex;
+    justify-content: center;
+    margin: 18px 0;
+}
+
+.dark-mode .skill-matrix-table th {
+    background: #353047;
+    color: #d5c5ff;
+}
+
+.dark-mode .skill-matrix-table th,
+.dark-mode .skill-matrix-table td {
+    border-bottom-color: #463e60;
+/* Interactive Interview Question Accordion */
+
+.interview-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 14px 0 18px;
+    align-items: center;
+}
+
+.filter-pill {
+    background: #f3f0ff;
+    color: #5b41bd;
+    border: 1px solid #dfd7fb;
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.2s ease;
+}
+
+.filter-pill:hover,
+.filter-pill.active {
+    background: #7054d9;
+    color: #ffffff;
+    border-color: #7054d9;
+}
+
+.interview-accordion {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.accordion-item {
+    border: 1px solid #e6e2f5;
+    border-radius: 12px;
+    background: #faf9ff;
+    overflow: hidden;
+}
+
+.accordion-trigger {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    padding: 16px 18px;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 14px;
+    font-family: inherit;
+    color: #252442;
+}
+
+.accordion-trigger:hover {
+    background: #f2eeff;
+}
+
+.accordion-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.accordion-question-text {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.accordion-chevron {
+    font-size: 14px;
+    color: #7054d9;
+    transition: transform 0.2s ease;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.accordion-item.open .accordion-chevron {
+    transform: rotate(180deg);
+}
+
+.accordion-panel {
+    display: none;
+    padding: 0 18px 16px;
+    border-top: 1px dashed #e2ddf3;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #4b4863;
+}
+
+.accordion-item.open .accordion-panel {
+    display: block;
+}
+
+.accordion-rubric-list {
+    margin: 6px 0 0 18px;
+}
+
+.accordion-rubric-list li {
+    margin-bottom: 4px;
+}
+
+.dark-mode .accordion-item {
+    background: #353047;
+    border-color: #4a4263;
+}
+
+.dark-mode .accordion-trigger {
+    color: #f5f2ff;
+}
+
+.dark-mode .accordion-trigger:hover {
+    background: #3f3856;
+}
+
+.dark-mode .accordion-panel {
+    color: #d6cee8;
+    border-top-color: #4e4568;
+}
+
+.dark-mode .filter-pill {
+    background: #39314f;
+    color: #d5c5ff;
+    border-color: #554477;
+}
+
+.dark-mode .filter-pill.active,
+.dark-mode .filter-pill:hover {
+    background: #7054d9;
+    color: #ffffff;
+}
 #upload-error { color: #d93025; font-size: 14px; min-height: 1.2em; }
 #file-name { font-weight: 600; font-size: 14px; }
+ feature/improve-resume-upload-ui
+
+
+.roadmap-save-error:not(:empty) {
+    color: #b42318;
+    font-weight: 600;
+    margin: 8px 0 0;
+}
+
+[data-theme="dark"] .roadmap-save-error:not(:empty) {
+    color: #ffaba5;
+}
+

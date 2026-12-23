@@ -7,6 +7,8 @@ heading variations, and groups the extracted content by section.
 import re
 from typing import Dict, List, Optional, Tuple
 
+from analyzer.multilingual import MULTILINGUAL_SECTION_ALIASES, normalize_heading_text
+
 # Canonical section keys and their human-readable display names
 STANDARD_SECTIONS = [
     ("contact_info", "Contact Information"),
@@ -126,6 +128,13 @@ def normalize_heading(line: str) -> Optional[str]:
         if normalized in aliases:
             return canonical_key
 
+    # Check cross-lingual section aliases (Hindi, Hinglish, Spanish, French, German)
+    unicode_normalized = normalize_heading_text(raw_line)
+    if unicode_normalized:
+        for canonical_key, ml_aliases in MULTILINGUAL_SECTION_ALIASES.items():
+            if unicode_normalized in ml_aliases:
+                return canonical_key
+
     return None
 
 
@@ -174,3 +183,25 @@ def get_detected_sections(text: Optional[str]) -> List[str]:
         key for key, _ in STANDARD_SECTIONS
         if sections.get(key, "").strip()
     ]
+
+
+def section_evidence_references(extraction):
+    """Return source block references for recognized section text, without rescoring it."""
+    sections = {key: [] for key, _ in STANDARD_SECTIONS}
+    sections["header"] = []
+    current = "header"
+    offset = 0
+    for line in extraction.text.splitlines(keepends=True):
+        heading = normalize_heading(line)
+        if heading:
+            current = heading
+        if line.strip():
+            for block in extraction.blocks:
+                if block.start < offset + len(line) and block.end > offset:
+                    reference = {"block_id": block.id, "location": block.location,
+                                 "method": block.method, "start": max(offset, block.start),
+                                 "end": min(offset + len(line.rstrip("\n")), block.end)}
+                    if reference["end"] > reference["start"] and reference not in sections[current]:
+                        sections[current].append(reference)
+        offset += len(line)
+    return sections

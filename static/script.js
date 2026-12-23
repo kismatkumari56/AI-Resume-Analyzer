@@ -119,20 +119,49 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         }
 
-        checkboxes.forEach(function (cb) {
-            const taskId = cb.getAttribute("data-task-id");
+        let savedTasks = new Set(
+            Array.from(checkboxes)
+                .filter((checkbox) => checkbox.checked)
+                .map((checkbox) => checkbox.dataset.taskId)
+        );
 
-            cb.addEventListener("change", function () {
+        checkboxes.forEach(function (checkbox) {
+            const { roadmapId, taskId, saveUrl } = checkbox.dataset;
+            const error = checkbox.closest(".task-card")
+                .querySelector(".roadmap-save-error");
+
+            checkbox.addEventListener("change", async function () {
+                error.textContent = "";
+                checkboxes.forEach((item) => { item.disabled = true; });
                 updateRoadmapProgress();
 
-                // Sync with server session
                 try {
-                    fetch("/roadmap/toggle", {
+                    const response = await fetch(saveUrl, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ task_id: taskId, completed: cb.checked }),
-                    }).catch(function () {});
-                } catch (e) {}
+                        body: JSON.stringify({
+                            roadmap_id: roadmapId,
+                            task_id: taskId,
+                            completed: checkbox.checked,
+                        }),
+                    });
+                    if (!response.ok) throw new Error("Save failed");
+
+                    const result = await response.json();
+                    if (result.status !== "success" ||
+                        !Array.isArray(result.completed_task_ids)) {
+                        throw new Error("Unexpected save response");
+                    }
+                    savedTasks = new Set(result.completed_task_ids);
+                } catch {
+                    error.textContent = "Could not save this task. Please try again.";
+                } finally {
+                    checkboxes.forEach((item) => {
+                        item.checked = savedTasks.has(item.dataset.taskId);
+                        item.disabled = false;
+                    });
+                    updateRoadmapProgress();
+                }
             });
         });
 

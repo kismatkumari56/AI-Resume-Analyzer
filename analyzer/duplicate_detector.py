@@ -42,7 +42,9 @@ def normalize_for_exact_match(text: str) -> str:
     return re.sub(r'\s+', ' ', cleaned).strip()
 
 
-def extract_sentences_and_bullets(text: str, min_words: int = 4) -> List[str]:
+def _extract_sentence_spans(
+    text: str, min_words: int
+) -> List[Tuple[str, int]]:
     """Extract individual sentences and bullet points from resume text.
 
     Filters out section headings, short phrases, contact details, and dates.
@@ -52,15 +54,18 @@ def extract_sentences_and_bullets(text: str, min_words: int = 4) -> List[str]:
         min_words: Minimum word count for a valid candidate sentence.
 
     Returns:
-        List of cleaned candidate sentences and bullet points.
+        Candidate statements paired with their starting offsets.
     """
     if not text or not text.strip():
         return []
 
-    candidates: List[str] = []
+    candidates = []
+    offset = 0
     lines = text.split("\n")
 
     for raw_line in lines:
+        line_start = offset
+        offset += len(raw_line) + 1
         line = raw_line.strip()
         if not line:
             continue
@@ -75,29 +80,28 @@ def extract_sentences_and_bullets(text: str, min_words: int = 4) -> List[str]:
         # If line contains multiple sentences (e.g. paragraphs in summary), split on periods
         if ". " in cleaned and not re.search(r'\b(?:e\.g\.|i\.e\.|vs\.|inc\.|etc\.)', cleaned.lower()):
             sub_sentences = re.split(r'(?<=[.!?])\s+', cleaned)
+            # Advance past each match to distinguish repeated sentences.
+            search_from = raw_line.index(cleaned)
             for sub in sub_sentences:
                 sub_clean = sub.strip()
+                start = raw_line.index(sub_clean, search_from)
+                search_from = start + len(sub_clean)
                 words = sub_clean.split()
                 if len(words) >= min_words and not sub_clean.lower() in SECTION_HEADERS:
-                    candidates.append(sub_clean)
+                    candidates.append((sub_clean, line_start + start))
         else:
             words = cleaned.split()
             if len(words) >= min_words:
-                candidates.append(cleaned)
+                start = line_start + raw_line.index(cleaned)
+                candidates.append((cleaned, start))
 
-    # Deduplicate exact identical lines while preserving order
-    seen: Set[str] = set()
-    filtered: List[str] = []
-    for item in candidates:
-        norm = normalize_for_exact_match(item)
-        if norm not in seen:
-            seen.add(norm)
-            filtered.append(item)
-        else:
-            # Keep duplicate so it can be identified by the detector
-            filtered.append(item)
+    return candidates
 
-    return filtered
+
+def extract_sentences_and_bullets(text: str, min_words: int = 4) -> List[str]:
+    """Extract statements in document order, including repeats."""
+    candidates = _extract_sentence_spans(text, min_words)
+    return [sentence for sentence, _ in candidates]
 
 
 def detect_duplicates(
@@ -106,6 +110,8 @@ def detect_duplicates(
     exact_threshold: float = DEFAULT_EXACT_THRESHOLD,
     min_words: int = 4,
     model=None,
+    *,
+    include_spans: bool = False,
 ) -> Dict[str, Any]:
     """Detect both exact duplicates and semantically similar sentences in resume text.
 
@@ -116,6 +122,7 @@ def detect_duplicates(
         exact_threshold: Configurable threshold for exact duplicates.
         min_words: Minimum word length to qualify as a sentence/bullet point.
         model: Optional preloaded SentenceTransformer model.
+        include_spans: Attach both source spans to each duplicate pair.
 
     Returns:
         Structured dictionary containing duplicate pairs, exact vs semantic
@@ -136,7 +143,8 @@ def detect_duplicates(
             "sentences_analyzed_count": 0,
         }
 
-    sentences = extract_sentences_and_bullets(resume_text, min_words=min_words)
+    candidates = _extract_sentence_spans(resume_text, min_words=min_words)
+    sentences = [sentence for sentence, _ in candidates]
     total_sentences = len(sentences)
 
     if total_sentences < 2:
@@ -181,6 +189,14 @@ def detect_duplicates(
             norm2 = normalize_for_exact_match(s2)
             emb2 = embeddings[j]
 
+            spans = {}
+            if include_spans:
+                start_1, start_2 = candidates[i][1], candidates[j][1]
+                spans = {
+                    "span_1": (start_1, start_1 + len(s1)),
+                    "span_2": (start_2, start_2 + len(s2)),
+                }
+
             # 1. Check for Exact Duplicate
             if norm1 == norm2:
                 paired_indices.add((i, j))
@@ -188,6 +204,7 @@ def detect_duplicates(
                 duplicate_pairs.append({
                     "sentence_1": s1,
                     "sentence_2": s2,
+                    **spans,
                     "type": "exact",
                     "similarity": 1.0,
                     "similarity_percentage": 100,
@@ -206,6 +223,7 @@ def detect_duplicates(
                     duplicate_pairs.append({
                         "sentence_1": s1,
                         "sentence_2": s2,
+                        **spans,
                         "type": "semantic",
                         "similarity": round(float(cos_sim), 3),
                         "similarity_percentage": pct,
@@ -231,6 +249,7 @@ def detect_duplicates(
                         duplicate_pairs.append({
                             "sentence_1": s1,
                             "sentence_2": s2,
+                            **spans,
                             "type": "semantic",
                             "similarity": round(float(jaccard), 3),
                             "similarity_percentage": pct,

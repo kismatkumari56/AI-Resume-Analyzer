@@ -22,6 +22,13 @@ from analyzer.skill_dictionary import (
     _term_to_regex,
 )
 
+from analyzer.skill_taxonomy import (
+    are_equivalent,
+    expand_related_skills,
+    normalize_skill,
+)
+
+SKILL_CATEGORIES = {
 # Built-in fallback skills organized by category
 DEFAULT_SKILL_CATEGORIES = {
     "Programming Languages": {
@@ -155,6 +162,7 @@ def reload_skills_dictionary() -> None:
     _SKILL_PATTERNS = _MANAGER.get_patterns()
 
 
+def extract_skills(resume_text, expand_hierarchy=False):
 def extract_skills(
     resume_text: Optional[str],
     custom_dictionary: Optional[Any] = None,

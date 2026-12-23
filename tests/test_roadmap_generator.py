@@ -8,7 +8,14 @@ Acceptance criteria tested:
 """
 
 import io
+import secrets
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from docx import Document
 from fpdf import FPDF
 
 from analyzer.roadmap_generator import (
@@ -139,6 +146,19 @@ class RoadmapGeneratorUnitTests(unittest.TestCase):
 class AppRoadmapSessionIntegrationTests(unittest.TestCase):
 
     def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        config = patch.dict(app.config, {
+            "ROADMAP_DATABASE": Path(directory.name) / "roadmaps.sqlite3",
+        })
+        config.start()
+        self.addCleanup(config.stop)
+        model = patch(
+            "analyzer.duplicate_detector.get_embedding_model",
+            return_value=None,
+        )
+        model.start()
+        self.addCleanup(model.stop)
         self.client = app.test_client()
 
     def test_roadmap_accessible_during_current_session(self):
@@ -172,58 +192,129 @@ class AppRoadmapSessionIntegrationTests(unittest.TestCase):
         self.assertIn("Phase 3: Strategic Growth", html)
 
         # 3. Accessing /roadmap directly during session works
-        roadmap_resp = self.client.get("/roadmap")
+        roadmap_resp = self.client.get("/roadmap", follow_redirects=True)
         self.assertEqual(roadmap_resp.status_code, 200)
         roadmap_html = roadmap_resp.get_data(as_text=True)
         self.assertIn("Resume Improvement Roadmap", roadmap_html)
         self.assertIn("Overall Task Completion", roadmap_html)
 
-    def test_toggle_roadmap_task_updates_session_progress(self):
-        """Acceptance Criteria 3 & 4: Users can mark tasks completed and state persists in session."""
-        # Upload resume to initialize session roadmap
-        pdf = FPDF()
-        pdf.add_page()
-        pdf.set_font("Helvetica", size=12)
-        pdf.cell(0, 10, "Jane Doe\nSkills: Python, SQL", new_x="LMARGIN", new_y="NEXT")
-        pdf_bytes = io.BytesIO()
-        pdf.output(pdf_bytes)
-        pdf_bytes.seek(0)
-
-        self.client.post(
-            "/analyze",
-            data={"resume": (pdf_bytes, "resume.pdf")},
-            content_type="multipart/form-data",
+    def analyze_resume(self, endpoint="/api/analyze"):
+        document = Document()
+        document.add_paragraph("Jane Doe")
+        document.add_paragraph("Skills")
+        document.add_paragraph("Python, SQL")
+        resume = io.BytesIO()
+        document.save(resume)
+        resume.seek(0)
+        response = self.client.post(
+            endpoint, data={"resume": (resume, "resume.docx")}
         )
+        self.assertEqual(response.status_code, 200)
+        return response
 
-        with self.client.session_transaction() as sess:
-            first_task_id = sess["roadmap"]["all_tasks"][0]["id"]
+    def toggle(self, roadmap_id, task_id, completed=True):
+        return self.client.post("/roadmap/toggle", json={
+            "roadmap_id": roadmap_id,
+            "task_id": task_id,
+            "completed": completed,
+        })
 
-        # Toggle task completed
-        toggle_resp = self.client.post(
-            "/roadmap/toggle",
-            json={"task_id": first_task_id, "completed": True},
+    def test_progress_isolated_across_analyses(self):
+        first = self.analyze_resume("/analyze").get_data(as_text=True)
+        with self.client.session_transaction() as session:
+            first_id = session["roadmap_id"]
+            self.assertIn("roadmap_owner", session)
+            self.assertNotIn("roadmap", session)
+            self.assertNotIn("completed_tasks", session)
+        first_url = f"/roadmap/{first_id}"
+        self.assertIn(f'href="{first_url}"', first)
+        self.assertIn(f'data-roadmap-id="{first_id}"', first)
+        self.assertIn('class="roadmap-save-error" role="alert"', first)
+        task_id = first.split('data-task-id="', 1)[1].split('"', 1)[0]
+
+        self.assertEqual(self.toggle(first_id, task_id).status_code, 200)
+        self.assert_task_checked(first_url, task_id, expected=True)
+
+        second = self.analyze_resume().get_json()
+        second_id = second["roadmap_id"]
+        second_url = f"/roadmap/{second_id}"
+        self.assertNotEqual(first_id, second_id)
+        self.assertEqual(self.client.get("/roadmap").location, second_url)
+        self.assert_task_checked(first_url, task_id, expected=True)
+        self.assert_task_checked(second_url, task_id, expected=False)
+
+        # Both tabs have the same task checked before the older tab clears it.
+        self.assertEqual(self.toggle(second_id, task_id).status_code, 200)
+        self.assertEqual(
+            self.toggle(first_id, task_id, completed=False).status_code, 200
         )
-        self.assertEqual(toggle_resp.status_code, 200)
-        data = toggle_resp.get_json()
-        self.assertEqual(data["status"], "success")
-        self.assertEqual(data["task_id"], first_task_id)
-        self.assertTrue(data["completed"])
-        self.assertGreaterEqual(data["completed_tasks"], 1)
+        self.assert_task_checked(first_url, task_id, expected=False)
+        self.assert_task_checked(second_url, task_id, expected=True)
+        self.assertEqual(self.client.get("/roadmap").location, second_url)
 
-        # Verify session was updated
-        with self.client.session_transaction() as sess:
-            self.assertIn(first_task_id, sess["completed_tasks"])
-            self.assertEqual(sess["roadmap"]["completed_tasks"], 1)
+        stranger = app.test_client()
+        self.assertEqual(stranger.get(first_url).status_code, 404)
+        response = stranger.post("/roadmap/toggle", json={
+            "roadmap_id": first_id, "task_id": task_id, "completed": True,
+        })
+        self.assertEqual(response.status_code, 404)
 
-        # Toggle back to incomplete
-        untoggle_resp = self.client.post(
-            "/roadmap/toggle",
-            json={"task_id": first_task_id, "completed": False},
+    def assert_task_checked(self, url, task_id, *, expected):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        self.assertIn('class="roadmap-save-error" role="alert"', html)
+        task_markup = html.split(f'data-task-id="{task_id}"', 1)[1]
+        checkbox = task_markup.split(">", 1)[0]
+        self.assertEqual("checked" in checkbox, expected)
+
+    def test_large_roadmap_stays_out_of_session_cookie(self):
+        roadmap = generate_roadmap(resume_score=60)
+        # Random text keeps cookie compression from hiding a regression.
+        roadmap["summary"] = secrets.token_urlsafe(8192)
+        with patch("app.generate_roadmap", return_value=roadmap):
+            response = self.analyze_resume()
+        self.assertLess(len(response.headers["Set-Cookie"]), 4096)
+        roadmap_id = response.get_json()["roadmap_id"]
+        page = self.client.get(f"/roadmap/{roadmap_id}")
+        self.assertIn(roadmap["summary"], page.get_data(as_text=True))
+
+    def test_existing_cookie_roadmap_migrates_with_progress(self):
+        task = {
+            "id": "legacy-task",
+            "title": "Update skill descriptions",
+            "completed": False,
+        }
+        with self.client.session_transaction() as session:
+            session["roadmap"] = {
+                "total_tasks": 1,
+                "all_tasks": [task],
+                "phases": [{"priority": "High", "tasks": [task]}],
+            }
+            session["completed_tasks"] = [task["id"]]
+
+        response = self.client.get("/roadmap")
+        self.assertEqual(response.status_code, 302)
+        self.assert_task_checked(
+            response.location, task["id"], expected=True
         )
-        self.assertEqual(untoggle_resp.status_code, 200)
-        untoggle_data = untoggle_resp.get_json()
-        self.assertFalse(untoggle_data["completed"])
-        self.assertEqual(untoggle_data["completed_tasks"], 0)
+        with self.client.session_transaction() as session:
+            self.assertEqual(set(session), {"roadmap_id", "roadmap_owner"})
+
+    def test_database_save_failure_returns_error_and_keeps_progress(self):
+        analysis = self.analyze_resume().get_json()
+        roadmap_id = analysis["roadmap_id"]
+        task_id = analysis["roadmap"]["all_tasks"][0]["id"]
+        with patch(
+            "analyzer.roadmap_store.RoadmapStore.set_completed",
+            side_effect=sqlite3.OperationalError("test save failure"),
+        ):
+            response = self.toggle(roadmap_id, task_id)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["code"], "ROADMAP_SAVE_FAILED")
+        self.assert_task_checked(
+            f"/roadmap/{roadmap_id}", task_id, expected=False
+        )
 
 
 if __name__ == "__main__":
