@@ -9,6 +9,8 @@ guarantees how a specific system will read or rank a resume.
 
 import re
 
+from analyzer.section_detector import detect_present_headings
+
 DISCLAIMER = (
     "This is a general ATS-readiness check based on common best practices. "
     "Different ATS software parses resumes differently, so it does not "
@@ -88,26 +90,27 @@ BULLET_RE = re.compile(r"^\s*[•▪●◦■\-*–]\s+")
 COMMON_SYMBOLS = set("•▪●◦■–—‘’“”₹€£©®·…")
 
 
+_ATS_CANONICAL_MAP = {
+    "summary": "summary",
+    "objective": "summary",
+    "skills": "skills",
+    "education": "education",
+    "experience": "experience",
+    "internships": "experience",
+    "projects": "projects",
+    "certifications": "certifications",
+    "achievements": "certifications",
+}
+
+
 def detect_sections(text):
     """Return the set of section keys whose heading appears in the text."""
-    found = set()
-    text = text or ""
-
-    for line in text.splitlines():
-        line = line.strip()
-
-        # Headings are short; long lines are normal sentences.
-        if not line or len(line) > 40:
-            continue
-
-        name = re.sub(r"[^a-z& ]", "", line.lower())
-        name = name.replace("&", "and").strip()
-
-        for key, headings in SECTION_HEADINGS.items():
-            if name in headings:
-                found.add(key)
-
-    return found
+    present = detect_present_headings(text)
+    return {
+        _ATS_CANONICAL_MAP[key]
+        for key in present
+        if key in _ATS_CANONICAL_MAP
+    }
 
 
 def check_contact(text, extracted_links=None):
@@ -239,19 +242,76 @@ def get_rating(score):
     return "Weak"
 
 
-def analyze_ats(text, found_skills=None, extracted_links=None):
+def _sections_from_precomputed(resume_sections, text="", present_headings=None):
+    """Map canonical section_detector output to ATS section keys."""
+    if not resume_sections:
+        return set()
+
+    headings = present_headings
+    if headings is None:
+        tracked_keys = (
+            "summary", "objective", "skills", "education",
+            "experience", "internships", "projects", "certifications", "achievements",
+        )
+        empty_present_keys = [
+            k for k in tracked_keys
+            if k in resume_sections and not (resume_sections.get(k) or "").strip()
+        ]
+        if text and empty_present_keys:
+            headings = detect_present_headings(text) & set(empty_present_keys)
+        else:
+            headings = set()
+
+    found = {
+        _ATS_CANONICAL_MAP[key]
+        for key in headings
+        if key in _ATS_CANONICAL_MAP
+    }
+
+    if (resume_sections.get("summary") or "").strip() or (resume_sections.get("objective") or "").strip():
+        found.add("summary")
+    if (resume_sections.get("skills") or "").strip():
+        found.add("skills")
+    if (resume_sections.get("education") or "").strip():
+        found.add("education")
+    if (resume_sections.get("experience") or "").strip() or (resume_sections.get("internships") or "").strip():
+        found.add("experience")
+    if (resume_sections.get("projects") or "").strip():
+        found.add("projects")
+    if (resume_sections.get("certifications") or "").strip() or (resume_sections.get("achievements") or "").strip():
+        found.add("certifications")
+    return found
+
+
+def analyze_ats(
+    text,
+    found_skills=None,
+    extracted_links=None,
+    resume_sections=None,
+    present_headings=None,
+):
     """Run the ATS analysis and return a dictionary for the results page.
 
     text            -- text extracted from the resume PDF
     found_skills    -- skills detected by skills_extractor.extract_skills()
     extracted_links -- optional structured link summary from link_extractor
+    resume_sections -- optional precomputed sections dict from section_detector
+    present_headings -- optional set of canonical headings present in text
     """
     text = text or ""
     found_skills = found_skills or []
     recommendations = []
 
     # 1. Sections (35 points)
-    found_sections = detect_sections(text)
+    found_sections = (
+        _sections_from_precomputed(
+            resume_sections,
+            text=text,
+            present_headings=present_headings,
+        )
+        if resume_sections is not None
+        else detect_sections(text)
+    )
     section_score = 0
     missing_sections = []
 
