@@ -28,7 +28,6 @@ from analyzer.skill_taxonomy import (
     normalize_skill,
 )
 
-SKILL_CATEGORIES = {
 # Built-in fallback skills organized by category
 DEFAULT_SKILL_CATEGORIES = {
     "Programming Languages": {
@@ -162,11 +161,11 @@ def reload_skills_dictionary() -> None:
     _SKILL_PATTERNS = _MANAGER.get_patterns()
 
 
-def extract_skills(resume_text, expand_hierarchy=False):
 def extract_skills(
     resume_text: Optional[str],
     custom_dictionary: Optional[Any] = None,
-    dictionary_path: Optional[str] = None
+    dictionary_path: Optional[str] = None,
+    expand_hierarchy: bool = False,
 ) -> List[str]:
     """Return the canonical names of the skills found in the resume text.
 
@@ -175,10 +174,58 @@ def extract_skills(
     the skills dictionary.
 
     Loads the dictionary dynamically during analysis to immediately reflect
-    file modifications or custom dictionary specifications.
+    file modifications or custom dictionary specifications. When
+    ``expand_hierarchy=True``, also expands parent domain relationships from
+    the canonical skill taxonomy.
     """
     dict_source = dictionary_path or custom_dictionary
-    return _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    found_skills = _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    if expand_hierarchy and found_skills:
+        return expand_related_skills(found_skills, include_parents=True)
+    return found_skills
+
+
+def filter_skills_in_text(
+    text: Optional[str],
+    candidate_skills: Optional[List[str]],
+) -> List[str]:
+    """Match a precomputed list of candidate skills against a text snippet.
+
+    Reuses cached compiled patterns for skills present in ``candidate_skills``
+    instead of running full-dictionary extraction again. Falls back to
+    ``extract_skills(text)`` if ``candidate_skills`` is ``None``.
+    """
+    if candidate_skills is None:
+        return extract_skills(text)
+
+    if not text or not text.strip() or not candidate_skills:
+        return []
+
+    wanted: Dict[str, str] = {}
+    for skill in candidate_skills:
+        if skill and str(skill).strip():
+            clean = str(skill).strip()
+            wanted.setdefault(clean.lower(), clean)
+
+    if not wanted:
+        return []
+
+    matched: List[str] = []
+    seen_lower = set()
+    for skill, skill_patterns in _MANAGER.get_patterns():
+        skill_lower = skill.lower()
+        if skill_lower in wanted and any(pattern.search(text) for pattern in skill_patterns):
+            matched.append(skill)
+            seen_lower.add(skill_lower)
+
+    for skill_lower, original in wanted.items():
+        if skill_lower not in seen_lower:
+            pattern = _compile_term(original)
+            if pattern.search(text):
+                matched.append(original)
+                seen_lower.add(skill_lower)
+
+    return matched
 
 
 def get_suggestions(found_skills):
