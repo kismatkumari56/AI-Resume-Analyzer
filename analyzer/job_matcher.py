@@ -114,6 +114,7 @@ def extract_job_skills(text: Optional[str]) -> List[str]:
             found.add(skill)
 
     # 2. Match explicit aliases + unambiguous canonical taxonomy graph aliases
+    text_lower = text.lower()
     combined_aliases: Dict[str, str] = dict(SKILL_ALIASES)
     ambiguous_short_aliases = {"cv", "ai", "dl", "tf"}
     for canonical, meta in SKILL_GRAPH.items():
@@ -232,17 +233,6 @@ def match_resume_to_job(
         "seniority_level": parsed_jd["seniority_level"],
     }
 
-    # Normalize resume skills via canonical skill taxonomy graph
-    resume_skills_canonical: Set[str] = set()
-    for s in (resume_skills or []):
-        s_clean = s.strip()
-        if not s_clean:
-            continue
-        canonical = SKILL_ALIASES.get(s_clean.lower(), normalize_skill(s_clean))
-        canonical = normalize_skill(canonical)
-        matched_title = next(
-            (js for js in JOB_SKILLS if are_equivalent(js, canonical)),
-            canonical
     # Handle case where no recognizable skills are detected in the job description early
     if not required:
         explanation = (
@@ -289,13 +279,12 @@ def match_resume_to_job(
             matching.append(req)
         else:
             initial_missing.append(req)
+    resume_skills_lower = {skill.lower() for skill in matching}
     matching_required = [s for s in must_have_skills if s.lower() in resume_skills_lower]
     missing_required = [s for s in must_have_skills if s.lower() not in resume_skills_lower]
     matching_preferred = [s for s in nice_to_have_skills if s.lower() in resume_skills_lower]
     missing_preferred = [s for s in nice_to_have_skills if s.lower() not in resume_skills_lower]
 
-    matching = [req for req in required if req.lower() in resume_skills_lower]
-    initial_missing = [req for req in required if req.lower() not in resume_skills_lower]
 
     # Identify domain-hierarchy matches (e.g. PyTorch -> Deep Learning, PostgreSQL -> SQL)
     domain_related_skills = find_domain_matches(resume_skills_canonical, initial_missing)
@@ -340,20 +329,18 @@ def match_resume_to_job(
             **semantic_kwargs,
         )
     except Exception as exc:
-        logger.warning("Error running semantic matching: %s", exc)
+        logger.warning("Semantic matching failed (%s)", type(exc).__name__)
         semantic_result = {
             "semantic_similarity": None,
             "section_similarities": {},
             "semantically_related_skills": [],
             "status": "error",
-            "error_message": str(exc),
         }
 
     semantically_related = semantic_result.get("semantically_related_skills") or []
     section_similarities = semantic_result.get("section_similarities") or {}
     semantic_sim = semantic_result.get("semantic_similarity")
     semantic_status = semantic_result.get("status", "unavailable")
-    semantic_error = semantic_result.get("error_message")
 
     # Filter out semantically related skills from missing list
     related_req_names = {r["required_skill"].lower() for r in semantically_related}
@@ -363,36 +350,6 @@ def match_resume_to_job(
     semantic_matching_count = len(semantically_related)
     total_matching = exact_matching_count + semantic_matching_count
 
-        return {
-            "matching_skills": [],
-            "semantically_related_skills": [],
-            "domain_related_skills": [],
-            "missing_skills": [],
-            "required_skills": [],
-            "missing_skills": [],
-            "required_skills": [],
-            "must_have_skills": [],
-            "nice_to_have_skills": [],
-            "matching_required_skills": [],
-            "missing_required_skills": [],
-            "matching_preferred_skills": [],
-            "missing_preferred_skills": [],
-            "jd_details": {
-                "min_experience_years": None,
-                "education_requirements": [],
-                "seniority_level": "Unspecified",
-            },
-            "match_percentage": 0,
-            "keyword_match_percentage": 0,
-            "semantic_match_percentage": semantic_sim,
-            "section_similarities": section_similarities,
-            "total_required": 0,
-            "total_matching": 0,
-            "has_job_description": True,
-            "explanation": explanation,
-            "disclaimer": HIRING_DISCLAIMER,
-            "semantic_status": semantic_status,
-        }
     # Weighted skill match score: 1.0 per exact match + proportional partial credit for semantic matches
     weighted_score = exact_matching_count + sum(
         (s.get("similarity", 60) / 100.0) for s in semantically_related
@@ -464,8 +421,7 @@ def match_resume_to_job(
 
         if semantic_status == "error":
             explanation_parts.append(
-                f"Note: Semantic NLP analysis encountered an error ({semantic_error}); "
-                "reverted to keyword-only matching."
+                "Semantic matching is unavailable. This result uses keyword-only matching."
             )
 
         explanation_parts.append(HIRING_DISCLAIMER)

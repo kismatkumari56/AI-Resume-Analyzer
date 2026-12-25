@@ -97,12 +97,12 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
         return None
 
     except Exception as exc:
-        _MODEL_LOAD_ERROR = str(exc)
+        _MODEL_LOAD_ERROR = type(exc).__name__
         logger.warning(
             "Failed to load sentence embedding model '%s': %s. "
             "Semantic matching will fall back to keyword-only matching.",
             model_name,
-            exc,
+            type(exc).__name__,
         )
         return None
 
@@ -158,12 +158,12 @@ def get_multilingual_embedding_model(model_name: str = "paraphrase-multilingual-
         _MULTILINGUAL_LOAD_ERROR = None
         return _MULTILINGUAL_MODEL
     except Exception as exc:
-        _MULTILINGUAL_LOAD_ERROR = str(exc)
+        _MULTILINGUAL_LOAD_ERROR = type(exc).__name__
         logger.info(
             "Multilingual embedding model '%s' not available locally (%s). "
             "Falling back to cross-lingual lexicon and standard extraction.",
             model_name,
-            exc,
+            type(exc).__name__,
         )
         return None
 
@@ -251,7 +251,7 @@ def generate_embedding(text: Optional[str], model=None) -> Optional[np.ndarray]:
             return np.asarray(embedding, dtype=np.float32)
         return None
     except Exception as exc:
-        logger.warning("Error generating embedding for text: %s", exc)
+        logger.warning("Error generating embedding for text: %s", type(exc).__name__)
         return None
 
 
@@ -286,7 +286,7 @@ def calculate_text_similarity(
             return None
         return compute_cosine_similarity(emb1, emb2)
     except Exception as exc:
-        logger.warning("Error calculating text similarity: %s", exc)
+        logger.warning("Error calculating text similarity: %s", type(exc).__name__)
         return None
 
 
@@ -331,7 +331,7 @@ def calculate_section_similarities(
         return results
 
     except Exception as exc:
-        logger.warning("Error calculating section similarities: %s", exc)
+        logger.warning("Error calculating section similarities: %s", type(exc).__name__)
         return {}
 
 
@@ -406,7 +406,7 @@ def identify_semantically_related_skills(
         return related
 
     except Exception as exc:
-        logger.warning("Error identifying semantically related skills: %s", exc)
+        logger.warning("Error identifying semantically related skills: %s", type(exc).__name__)
         return []
 
 
@@ -452,13 +452,13 @@ def calculate_semantic_job_match(
     if active_model is None:
         active_model = get_embedding_model()
     if active_model is None:
-        global _MODEL_LOAD_ERROR
+        load_failed = _MODEL_LOAD_ERROR not in (None, "NLP model unavailable")
         return {
             "semantic_similarity": None,
             "section_similarities": {},
             "semantically_related_skills": [],
-            "status": "error" if _MODEL_LOAD_ERROR else "unavailable",
-            "error_message": _MODEL_LOAD_ERROR,
+            "status": "error" if load_failed else "unavailable",
+            "error_message": "Model loading failed." if load_failed else None,
         }
 
     try:
@@ -498,16 +498,16 @@ def calculate_semantic_job_match(
             "semantic_similarity": overall_percentage,
             "section_similarities": section_sims,
             "semantically_related_skills": related_skills,
-            "status": "available",
+            "status": "error" if text_to_compare and overall_percentage is None else "available",
             "error_message": None,
         }
 
     except Exception as exc:
-        logger.warning("Unexpected error during semantic job matching: %s", exc)
+        logger.warning("Unexpected error during semantic job matching: %s", type(exc).__name__)
         return {
             "semantic_similarity": None,
             "section_similarities": {},
             "semantically_related_skills": [],
             "status": "error",
-            "error_message": str(exc),
+            "error_message": "Semantic matching failed.",
         }

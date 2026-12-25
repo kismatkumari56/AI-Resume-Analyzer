@@ -272,7 +272,7 @@ class AppRoadmapSessionIntegrationTests(unittest.TestCase):
         roadmap = generate_roadmap(resume_score=60)
         # Random text keeps cookie compression from hiding a regression.
         roadmap["summary"] = secrets.token_urlsafe(8192)
-        with patch("app.generate_roadmap", return_value=roadmap):
+        with patch("analyzer.analysis_pipeline.generate_roadmap", return_value=roadmap):
             response = self.analyze_resume()
         self.assertLess(len(response.headers["Set-Cookie"]), 4096)
         roadmap_id = response.get_json()["roadmap_id"]
