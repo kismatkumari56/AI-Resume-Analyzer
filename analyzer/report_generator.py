@@ -70,13 +70,19 @@ def build_report(data):
     pdf.set_text_color(*TEXT)
 
     _score_section(pdf, data)
+    if data.get("warnings"):
+        _heading(pdf, "Unavailable sections")
+        for warning in data["warnings"]:
+            _write(pdf, warning["message"])
 
-    _heading(pdf, "Skills Detected")
-    _write(pdf, ", ".join(data.get("skills", [])) or "No matching skills detected.")
+    if data.get("skills") is not None:
+        _heading(pdf, "Skills Detected")
+        _write(pdf, ", ".join(data["skills"]) or "No matching skills detected.")
 
-    _heading(pdf, "Suggestions")
-    for tip in data.get("suggestions", []):
-        _write(pdf, "- " + tip)
+    if data.get("suggestions") is not None:
+        _heading(pdf, "Suggestions")
+        for tip in data["suggestions"]:
+            _write(pdf, "- " + tip)
 
     match = data.get("job_match") or {}
     if match.get("has_job_description"):
@@ -156,6 +162,11 @@ def build_txt_report(data):
     lines.append(f"Generated on: {report_date}")
     lines.append("")
 
+    if data.get("warnings"):
+        lines.append("UNAVAILABLE SECTIONS")
+        lines.extend(warning["message"] for warning in data["warnings"])
+        lines.append("")
+
     # Overall Resume Score
     lines.append(divider_single)
     lines.append("OVERALL RESUME SCORE")
@@ -178,8 +189,10 @@ def build_txt_report(data):
     lines.append(divider_single)
     lines.append("SKILLS DETECTED")
     lines.append(divider_single)
-    skills = data.get("skills") or []
-    if skills:
+    skills = data.get("skills", [])
+    if skills is None:
+        lines.append("Skills analysis unavailable.")
+    elif skills:
         lines.append(f"Total Detected: {len(skills)}")
         lines.append(f"Skills: {', '.join(skills)}")
     else:
@@ -223,7 +236,7 @@ def build_txt_report(data):
                         lines.append(f"    - {item}")
         lines.append("")
 
-    if not has_any_advice:
+    if not has_any_advice and data.get("suggestions", []) is not None and data.get("recommendations", []) is not None:
         lines.append("No recommendations needed - your resume appears well-structured!")
         lines.append("")
 

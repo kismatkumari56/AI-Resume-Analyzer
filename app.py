@@ -1,9 +1,13 @@
- fix/user-friendly-error-handling
-﻿import io
-
 import io
+import uuid
+from analyzer.skill_proficiency import estimate_skill_proficiency
+from analyzer.integrity_verifier import verify_resume_integrity
+from analyzer.scoring_profiles import score_with_profile
+from werkzeug.utils import secure_filename
+from analyzer.api_v1 import api_v1, error_response
+from analyzer.resume_comparator import compare_resumes as compare_resume_versions
+from analyzer.revision_diff import compare_resume_revisions
 from itertools import zip_longest
-
 import json
 import os
 import secrets
@@ -11,13 +15,12 @@ import sqlite3
 import threading
 import webbrowser
 
-from flask import Flask, jsonify, render_template, request, send_file
-from werkzeug.utils import secure_filename
 from docx.opc.exceptions import PackageNotFoundError
 from flask import (
     Flask, Request, abort, jsonify, redirect, render_template, request,
     send_file, session, url_for,
 )
+from analyzer.analyzer_runner import AnalyzerRunner
 from analyzer.anonymizer import anonymize_resume, build_blind_screening_pdf
 
 from analyzer.docx_reader import DocxReadError, check_docx_file
@@ -31,17 +34,11 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
-from analyzer.integrity_verifier import verify_resume_integrity
 from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
 from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
 from analyzer.interview_generator import generate_interview_questions
 from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
-from analyzer.skill_proficiency import estimate_skill_proficiency
-from analyzer.revision_diff import compare_resume_revisions
-from analyzer.report_generator import build_report
-from analyzer.scoring_profiles import SCORING_PROFILES, score_with_profile
-from analyzer.api_v1 import api_v1, error_response
 from analyzer.shortlist_exporter import export_shortlist
 from analyzer.resume_integrity import audit_resume_integrity
 from analyzer.multilingual import normalize_multilingual_resume
@@ -69,7 +66,6 @@ from analyzer.validator import (
     wants_json_response,
 )
 from analyzer.duplicate_detector import detect_duplicates
-from analyzer.resume_comparator import compare_resumes as compare_resume_versions
 from analyzer.skill_gap_analyzer import analyze_skill_gap, get_supported_roles
 from analyzer.roadmap_generator import (
     calculate_roadmap_progress,
@@ -88,18 +84,6 @@ from analyzer.temp_manager import (
 MAX_RESUME_BYTES = 10 * 1024 * 1024
 
 
-app.register_blueprint(api_v1)
-
-
-@app.errorhandler(413)
-def handle_request_entity_too_large(error):
-    if request.path.startswith("/api/v1/"):
-        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
-    return error, 413
-
-ALLOWED_EXTENSIONS = {".pdf", ".docx"}
-# The optional job description is cut to this many characters
-MAX_JOB_DESCRIPTION_LENGTH = 20000
 class ResumeRequest(Request):
     @property
     def max_content_length(self):
@@ -110,6 +94,7 @@ class ResumeRequest(Request):
 
 
 app = Flask(__name__)
+app.register_blueprint(api_v1)
 app.request_class = ResumeRequest
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
@@ -151,10 +136,11 @@ def analyze():
     try:
         file.save(filepath)
 
-        document = extract_resume_document(filepath)
+        runner = AnalyzerRunner()
+        run = runner.run
+        document = run("document", extract_resume_document, filepath)
         resume_text = document.text
         extracted_links = document.links
-        section_evidence = section_evidence_references(document.structured)
 
         if not resume_text.strip():
             msg = f"No readable text found in this {file_type}."
@@ -166,58 +152,15 @@ def analyze():
                 legacy_200_for_html=True,
             )
 
-        multilingual_analysis = normalize_multilingual_resume(resume_text)
-        is_multilingual = multilingual_analysis["language"]["is_multilingual"]
-        analysis_text = (
-            multilingual_analysis["normalized_text"]
-            if is_multilingual
-            else resume_text
-        )
-
-        # Detect and organize sections (supports English & cross-lingual headings)
-        resume_sections = extract_sections(resume_text)
-
-        # Detect Skills (merge English extraction + cross-lingual / semantic skill matches)
-        base_skills = extract_skills(resume_text)
-        found_skills = list(dict.fromkeys(base_skills + multilingual_analysis["skills"]))
-        # Detect Certifications and Achievements (Issue #56)
-        certifications = detect_certifications(
-            resume_text,
-            resume_sections=resume_sections
-        )
-        achievements = detect_achievements(
-            resume_text,
-            resume_sections=resume_sections
-        )
-
-        # Detect Skills
-        found_skills = extract_skills(resume_text)
-
-        # Generate Suggestions
-        suggestions = get_suggestions(found_skills)
-
-        # Job description (optional) and scoring profile selection (Issue #161)
-        job_description = request.form.get("job_description", "")
-        job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
-        selected_profile = request.form.get("scoring_profile", "auto")
-
-        # Calculate Role-Calibrated Resume Score
-        calibration = score_with_profile(
-            resume_text,
-            profile_key=selected_profile,
-            job_description=job_description,
-            found_skills=found_skills,
-        )
-
-        resume_score = calibration["calibrated_score"]
-        score_breakdown = calibration["calibrated_breakdown"]
-
-        # Section-wise improvement recommendations
-        recommendations = generate_recommendations(resume_text)
-        # Calculate Resume Score
-        score_data = calculate_resume_score(analysis_text)
-        score_data = calculate_resume_score(resume_text, extracted_links=extracted_links)
-
+        section_evidence = run("section_evidence", section_evidence_references, document.structured)
+        multilingual_analysis = run("multilingual", normalize_multilingual_resume, resume_text)
+        is_multilingual = bool(multilingual_analysis and multilingual_analysis["language"]["is_multilingual"])
+        analysis_text = multilingual_analysis["normalized_text"] if is_multilingual else resume_text
+        resume_sections = run("resume_sections", extract_sections, resume_text)
+        found_skills = run("skills", extract_skills, resume_text)
+        skill_count = len(found_skills) if found_skills is not None else None
+        suggestions = run("suggestions", get_suggestions, found_skills, requires=("skills",))
+        score_data = run("score", calculate_resume_score, resume_text, extracted_links=extracted_links)
         resume_score = score_data["score"]
         score_breakdown = score_data["breakdown"]
         category_details = score_data.get("category_details", {})
@@ -225,92 +168,54 @@ def analyze():
         scoring_formula = score_data.get("scoring_formula", "")
         improvement_areas = score_data.get("improvement_areas", [])
 
-        # Section-wise improvement recommendations
-        recommendations = generate_recommendations(analysis_text)
-        # Keyword analysis (optional job description from the form)
-        job_description = request.form.get("job_description", "")
-        job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
+        inputs = request.get_json() if request.is_json else request.form
+        job_description = str(inputs.get("job_description") or "")[:MAX_JOB_DESCRIPTION_LENGTH]
+        target_role = str(inputs.get("target_role") or "").strip() or None
 
-        keyword_analysis = analyze_keywords(analysis_text, job_description)
-        # ATS Compatibility Analysis
-        ats_result = analyze_ats(analysis_text, found_skills)
-        recommendations = generate_recommendations(resume_text, extracted_links=extracted_links)
-        # Keyword analysis (optional job description from the form or JSON payload)
-        if request.is_json and request.json:
-            job_description = request.json.get("job_description", "")
-        else:
-            job_description = request.form.get("job_description", "")
-        job_description = str(job_description or "")[:MAX_JOB_DESCRIPTION_LENGTH]
-
-        keyword_analysis = analyze_keywords(
-            resume_text,
-            job_description,
-            resume_sections=resume_sections
+        profile_key = inputs.get("scoring_profile", "auto")
+        calibration = run(
+            "calibration", score_with_profile, resume_text, profile_key=profile_key,
+            job_description=job_description, found_skills=found_skills, baseline=score_data,
         )
-        # ATS Compatibility Analysis
-        ats_result = analyze_ats(resume_text, found_skills, extracted_links=extracted_links)
-
-        # Section Quality Analysis (Issue #51)
-        section_quality = analyze_section_quality(
-            resume_text,
-            resume_sections=resume_sections
+        integrity_audit = run(
+            "integrity_audit", verify_resume_integrity, resume_text, resume_sections=resume_sections,
+            found_skills=found_skills, requires=("skills", "resume_sections"),
+        )
+        skill_proficiency = run(
+            "skill_proficiency", estimate_skill_proficiency, resume_text, resume_sections=resume_sections,
+            found_skills=found_skills, requires=("skills", "resume_sections"),
         )
 
-        # Project Description Quality Analysis (Issue #52)
-        project_analysis = check_project_descriptions(
-            resume_text,
-            resume_sections=resume_sections
-        )
+        def section_analysis(name, function, *args, **kwargs):
+            return run(name, function, resume_text, *args, resume_sections=resume_sections,
+                       requires=("resume_sections",), **kwargs)
 
-        # Action Verb Analysis (Issue #54)
-        action_verb_analysis = analyze_action_verbs(
-            resume_text,
-            resume_sections=resume_sections
+        certifications = section_analysis("certifications", detect_certifications)
+        achievements = section_analysis("achievements", detect_achievements)
+        recommendations = run("recommendations", generate_recommendations, resume_text,
+                              extracted_links=extracted_links)
+        keyword_analysis = section_analysis("keyword_analysis", analyze_keywords, job_description)
+        ats_result = run("ats_result", analyze_ats, resume_text, found_skills,
+                         extracted_links=extracted_links, requires=("skills",))
+        section_quality = section_analysis("section_quality", analyze_section_quality)
+        project_analysis = section_analysis("project_analysis", check_project_descriptions)
+        action_verb_analysis = section_analysis("action_verbs", analyze_action_verbs)
+        readability_analysis = run("readability", analyze_readability, resume_text)
+        timeline_analysis = section_analysis("timeline", check_timeline_consistency)
+        sections = resume_sections or {}
+        impact_analysis = run(
+            "impact_analysis", analyze_quantifiable_impact, requires=("resume_sections",),
+            experience_text=sections.get("experience", ""), projects_text=sections.get("projects", ""),
         )
-
-        # Readability Analysis (Issue #55)
-        readability_analysis = analyze_readability(resume_text)
-
-        # Timeline & Date Consistency Analysis (Issue #53)
-        timeline_analysis = check_timeline_consistency(
-            resume_text,
-            resume_sections=resume_sections
+        ats_audit = run("ats_audit", audit_ats_compliance, filepath=filepath, resume_text=resume_text,
+                        resume_sections=resume_sections, requires=("resume_sections",))
+        skill_inputs = ("skills", "resume_sections")
+        job_match = run(
+            "job_match", match_resume_to_job, found_skills, job_description, requires=skill_inputs,
+            resume_text=analysis_text, resume_sections=resume_sections, is_multilingual=is_multilingual,
         )
-        # Quantifiable Impact & Achievement Metrics Analysis (Issue #108)
-        impact_analysis = analyze_quantifiable_impact(
-            experience_text=resume_sections.get("experience", ""),
-            projects_text=resume_sections.get("projects", ""),
-        )
-
-        # ATS Structural Compliance Audit (Issue #82)
-        ats_audit = audit_ats_compliance(
-            filepath=filepath,
-            resume_text=resume_text,
-            resume_sections=resume_sections,
-        )
-
-        # Skill Substantiation & Claim Consistency Audit
-        integrity_audit = verify_resume_integrity(
-            resume_text,
-            resume_sections=resume_sections,
-            found_skills=found_skills,
-        )
-
-        # Temporal Skill Recency & Career Trajectory Estimator
-        skill_proficiency = estimate_skill_proficiency(
-            resume_text,
-            resume_sections=resume_sections,
-            found_skills=found_skills,
-        )
-
-        # Job Description Matching
-        job_match = match_resume_to_job(
-            found_skills,
-            job_description,
-            resume_text=analysis_text,
-            resume_sections=resume_sections,
-            is_multilingual=is_multilingual,
-        )
+        if job_match and job_match.get("semantic_status") == "error":
+            runner.unavailable("semantic_matching")
 
         # Multi-Role Portfolio Matching (Issue #86)
         role_titles = request.form.getlist("target_role_titles[]")
@@ -322,40 +227,29 @@ def analyze():
         ]
         multi_role_match = None
         if target_roles:
-            multi_role_match = compare_resume_to_roles(
+            multi_role_match = run(
+                "multi_role_match", compare_resume_to_roles,
                 found_skills,
-                target_roles,
+                target_roles, requires=skill_inputs,
                 resume_text=resume_text,
                 resume_sections=resume_sections,
             )
-        # Dynamic Interview Question Generator (Issue #84)
-        interview_prep = generate_interview_questions(
-            resume_text=resume_text,
-            found_skills=found_skills,
-            resume_sections=resume_sections,
-            job_match=job_match,
-            job_description=job_description,
+        interview_prep = run(
+            "interview_prep", generate_interview_questions, requires=(*skill_inputs, "job_match"),
+            resume_text=resume_text, found_skills=found_skills, resume_sections=resume_sections,
+            job_match=job_match, job_description=job_description,
         )
-        # Semantic and Exact Duplicate Content Detection
-        duplicate_analysis = detect_duplicates(resume_text)
-        # Personalized Skill Gap Analysis against selected or best-matching career role
-        if request.is_json and request.json:
-            raw_role = request.json.get("target_role", "")
-        else:
-            raw_role = request.form.get("target_role", "")
-        target_role = str(raw_role or "").strip() or None
-        skill_gap = analyze_skill_gap(
-            found_skills,
-            target_role=target_role,
-            experience_text=resume_sections.get("experience", ""),
+        duplicate_analysis = run("duplicate_analysis", detect_duplicates, resume_text)
+        skill_gap = run(
+            "skill_gap", analyze_skill_gap, found_skills, requires=skill_inputs,
+            target_role=target_role, experience_text=sections.get("experience", ""),
         )
-        # Career Seniority & Progression Analysis (Issue #109)
-        seniority_analysis = analyze_career_seniority(
-            resume_sections.get("experience", ""),
-            target_role=skill_gap.get("target_role"),
+        seniority_analysis = run(
+            "seniority_analysis", analyze_career_seniority, sections.get("experience", ""),
+            target_role=(skill_gap or {}).get("target_role"), requires=("skill_gap",),
         )
-        # Generate personalized 3-phase improvement roadmap from actual analysis results
-        roadmap = generate_roadmap(
+        roadmap = run(
+            "roadmap", generate_roadmap,
             resume_score=resume_score,
             score_breakdown=score_breakdown,
             found_skills=found_skills,
@@ -366,17 +260,29 @@ def analyze():
             recommendations=recommendations,
             target_role=target_role,
         )
-        migrate_legacy_roadmap()
-        roadmap_id = save_new_roadmap(roadmap)
-        session["last_analysis_snapshot"] = {
-            "text": resume_text[:12000],
-            "score": resume_score,
-            "breakdown": score_breakdown,
-            "skills": found_skills,
-            "readability": readability_analysis,
-            "word_count": len(resume_text.split()),
-        }
 
+        def persist_roadmap():
+            migrate_legacy_roadmap()
+            return save_new_roadmap(roadmap)
+
+        roadmap_id = run("roadmap_storage", persist_roadmap, requires=("roadmap",))
+        if not roadmap_id:
+            session.pop("roadmap_id", None)
+        if readability_analysis is not None and found_skills is not None:
+            session["last_analysis_snapshot"] = {
+                "text": resume_text[:12000],
+                "score": resume_score,
+                "breakdown": score_breakdown,
+                "skills": found_skills,
+                "readability": readability_analysis,
+                "word_count": len(resume_text.split()),
+            }
+        else:
+            session.pop("last_analysis_snapshot", None)
+
+        anonymized = run("anonymized", anonymize_resume, resume_text, resume_sections,
+                         found_skills, requires=skill_inputs)
+        metadata = {"analyzer_status": runner.status, "warnings": runner.warnings}
         # Evidence-Backed Cover Letter & Talking Points (Issue #143)
         cover_letter = generate_cover_letter(
             resume_text=resume_text,
@@ -388,11 +294,14 @@ def analyze():
 
         # Results for the PDF report (sent back by the Download button)
         report = {
+            "calibration": calibration,
+            "integrity_audit": integrity_audit,
+            "skill_proficiency": skill_proficiency,
+            **metadata,
             "score": resume_score,
             "breakdown": score_breakdown,
             "skills": found_skills,
             "suggestions": suggestions,
-            "calibration": calibration,
             "interview_prep": interview_prep,
             "multilingual": multilingual_analysis,
             "ats_audit": ats_audit,
@@ -406,8 +315,6 @@ def analyze():
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
-            "skill_proficiency": skill_proficiency,
-            "integrity_audit": integrity_audit,
             "duplicate_analysis": duplicate_analysis,
             "skill_gap": skill_gap,
             "seniority_analysis": seniority_analysis,
@@ -417,50 +324,24 @@ def analyze():
             "score": resume_score,
             "multi_role_match": multi_role_match,
         }
-        anonymized = anonymize_resume(resume_text, resume_sections, found_skills)
         blind_report = {
             "score": resume_score,
             "skills": found_skills,
             "anonymized": anonymized,
         }
 
-
-        print("\n========== RESUME ANALYSIS ==========")
-        print("DETECTED LANGUAGE:", multilingual_analysis["language"]["name"])
-        print("DETECTED SKILLS:", found_skills)
-        print("SCORING PROFILE:", calibration.get("profile_key"))
-        if multi_role_match and multi_role_match.get("has_roles"):
-            print("MULTI-ROLE EVALUATED:", multi_role_match.get("total_roles_evaluated"))
-        print("INTERVIEW QUESTIONS:", interview_prep.get("total_questions"), interview_prep.get("candidate_level"))
-        print("ATS AUDIT SCORE:", ats_audit.get("overall_score"), ats_audit.get("layout_type"))
-        print("SECTION QUALITY:", section_quality.get("summary", {}).get("overall_quality"))
-        print("PROJECTS STATUS:", project_analysis.get("overall_status"))
-        print("ACTION VERBS COUNT:", action_verb_analysis.get("total_action_verbs"))
-        print("TIMELINE STATUS:", timeline_analysis.get("timeline_status"))
-        print("CERTIFICATIONS:", certifications)
-        print("ACHIEVEMENTS:", achievements)
-        print("RESUME SCORE:", resume_score)
-        print("SCORE BREAKDOWN:", score_breakdown)
-        print("READABILITY LEVEL:", readability_analysis.get("reading_level"))
-        print("AVG SENTENCE LENGTH:", readability_analysis.get("avg_sentence_length"))
-        print("DUPLICATE STATEMENTS DETECTED:", duplicate_analysis.get("total_duplicates_count"))
-        print("TARGET ROLE:", skill_gap.get("target_role"))
-        print("SKILL GAP MATCH:", f"{skill_gap.get('match_percentage')}% ({skill_gap.get('readiness_level')})")
-        print("ROADMAP TASKS:", roadmap.get("total_tasks"))
-        if job_match.get("has_job_description"):
-            print("JOB MATCH SCORE:", job_match.get("match_percentage"))
-            if job_match.get("semantic_match_percentage") is not None:
-                print("SEMANTIC SIMILARITY:", job_match.get("semantic_match_percentage"))
-        print("=====================================\n")
-
-        # API JSON response for API clients
         if wants_json_response(request):
             return jsonify({
-                "status": "success",
+                "status": "partial" if runner.warnings else "success",
+                **metadata,
+                "interview_prep": interview_prep,
+                "multi_role_match": multi_role_match,
+                "multilingual": multilingual_analysis,
+                "ats_audit": ats_audit,
                 "score": resume_score,
                 "score_breakdown": score_breakdown,
                 "skills": found_skills,
-                "skill_count": len(found_skills),
+                "skill_count": skill_count,
                 "suggestions": suggestions,
                 "recommendations": recommendations,
                 "ats_result": ats_result,
@@ -472,7 +353,6 @@ def analyze():
                 "readability": readability_analysis,
                 "timeline": timeline_analysis,
                 "impact_analysis": impact_analysis,
-            "impact_analysis": impact_analysis,
                 "certifications": certifications,
                 "achievements": achievements,
                 "duplicate_analysis": duplicate_analysis,
@@ -489,13 +369,15 @@ def analyze():
         # Display Results
         return render_template(
             "result.html",
+            calibration=calibration, integrity_audit=integrity_audit,
+            skill_proficiency=skill_proficiency, job_description=job_description,
+            warnings=runner.warnings,
             found_skills=found_skills,
             suggestions=suggestions,
-            skill_count=len(found_skills),
+            skill_count=skill_count,
             resume_text=resume_text,
             resume_score=resume_score,
             score_breakdown=score_breakdown,
-            calibration=calibration,
 
             category_details=category_details,
             overall_explanation=overall_explanation,
@@ -505,8 +387,6 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
-            skill_proficiency=skill_proficiency,
-            integrity_audit=integrity_audit,
             cover_letter=cover_letter,
             cover_letter_json=json.dumps(cover_letter),
             interview_prep=interview_prep,
@@ -523,11 +403,9 @@ def analyze():
             certifications=certifications,
             achievements=achievements,
             job_match=job_match,
-            job_description=job_description,
             duplicate_analysis=duplicate_analysis,
             skill_gap=skill_gap,
             seniority_analysis=seniority_analysis,
-            supported_roles=get_supported_roles(),
             selected_role=target_role,
             roadmap=roadmap,
             roadmap_id=roadmap_id,
@@ -569,7 +447,7 @@ def analyze():
 
 
     except Exception as error:
-        print("Analysis Error:", error)
+        app.logger.error("Analysis failed (%s)", type(error).__name__)
         if extension == ".docx":
             try:
                 check_docx_file(filepath)  # explains fake or oversized DOCX files
@@ -915,6 +793,8 @@ def handle_method_not_allowed(error):
 
 @app.errorhandler(413)
 def handle_payload_too_large(error):
+    if request.path.startswith("/api/v1/"):
+        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
     if request.endpoint == "compare":
         return render_template(
             "compare.html",
@@ -1367,12 +1247,4 @@ if __name__ == "__main__":
         lambda: webbrowser.open_new(url)
     ).start()
 
- fix/user-friendly-error-handling
- fix/user-friendly-error-handling
-    app.run(debug=True, use_reloader=False)
-
     app.run(debug=debug_mode, use_reloader=False)
-
-
-    app.run(debug=debug_mode, use_reloader=False)
-
