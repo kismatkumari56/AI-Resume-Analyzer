@@ -41,7 +41,19 @@
 
     <h1>Your Resume Analysis</h1>
 
+    {% if warnings %}
+    <section class="result-card" role="status">
+        <h2>Some results are unavailable</h2>
+        <p>The rest of your analysis is ready. You can still download your report.</p>
+        <ul>
+            {% for warning in warnings %}
+            <li>{{ warning.message }}</li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% else %}
     <p>Here is your personalized resume report.</p>
+    {% endif %}
 
 </header>
 
@@ -215,6 +227,8 @@
         {% for note in calibration.explanations %}
             <div class="suggestion" style="margin: 8px 0; font-size: 13px;">✦ {{ note }}</div>
         {% endfor %}
+    </details>
+    {% endif %}
     {% if improvement_areas %}
     <div style="margin-top: 20px; padding: 14px; background: var(--surface-soft); border-left: 3px solid #d97706; border-radius: 8px;">
         <strong style="font-size: 13px; color: var(--heading);">Areas for Score Improvement ({{ improvement_areas|length }})</strong>
@@ -290,6 +304,7 @@
     </section>
     {% endif %}
 
+    {% if found_skills is not none %}
     <!-- Detected Skills -->
     <section class="result-card">
 
@@ -346,10 +361,11 @@
     </section>
 
 
+    {% endif %}
     <!-- Certifications and Achievements (Issue #56) -->
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 24px;">
 
-        <!-- Certifications -->
+        {% if certifications is not none %}
         <section class="result-card" style="margin-bottom: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
                 <h2 style="margin: 0; font-size: 18px;">Certifications</h2>
@@ -371,7 +387,8 @@
             {% endif %}
         </section>
 
-        <!-- Achievements -->
+        {% endif %}
+        {% if achievements is not none %}
         <section class="result-card" style="margin-bottom: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
                 <h2 style="margin: 0; font-size: 18px;">Achievements & Awards</h2>
@@ -393,6 +410,7 @@
             {% endif %}
         </section>
 
+        {% endif %}
     </div>
     <!-- Personalized Skill Gap Analysis -->
     {% if skill_gap %}
@@ -533,6 +551,7 @@
     {% endif %}
 
 
+    {% if keyword_analysis is not none %}
     <!-- Keyword Analysis -->
     <section class="result-card keyword-card">
 
@@ -704,6 +723,7 @@
     </section>
 
 
+    {% endif %}
     <!-- Duplicate & Semantic Similarity Detection -->
     {% if duplicate_analysis %}
     <section class="result-card duplicate-analysis-card">
@@ -768,6 +788,7 @@
     {% endif %}
 
 
+    {% if suggestions is not none %}
     <!-- Suggestions -->
     <section class="result-card">
 
@@ -784,6 +805,8 @@
     </section>
 
 
+    {% endif %}
+    {% if recommendations is not none %}
     <!-- Recommendations (kept separate from the original resume text) -->
     <section class="result-card">
 
@@ -814,6 +837,8 @@
     </section>
 
 
+    {% endif %}
+    {% if ats_result is not none %}
     <!-- ATS Compatibility -->
     <section class="result-card">
 
@@ -882,6 +907,7 @@
     </section>
 
 
+    {% endif %}
     <!-- ATS Structural Compliance Auditor -->
     {% if ats_audit %}
     <section class="result-card">
@@ -1407,7 +1433,13 @@
 
         <p class="ats-rating">
             <strong>{{ job_match.match_percentage }}% Match</strong>
-            &middot; {{ job_match.total_matching }} of {{ job_match.total_required }} Required Skills
+            {% if job_match.required_skill_coverage is number %}
+                &middot; Required skill coverage: {{ job_match.required_skill_coverage }}%
+                ({{ job_match.matching_required_skills|length }} of {{ job_match.total_required }} matched)
+            {% else %}
+                &middot; Required skill coverage: Unavailable
+                <span>No skills were explicitly marked as required.</span>
+            {% endif %}
             {% if job_match.semantic_match_percentage is not none %}
                 &middot; {{ job_match.semantic_match_percentage }}% Semantic Similarity
             {% endif %}
@@ -1429,7 +1461,7 @@
         <div class="score-row">
             <div class="score-label">
                 <span>Keyword Skill Overlap</span>
-                <strong>{{ job_match.total_matching }} / {{ job_match.total_required }} ({{ job_match.keyword_match_percentage }}%)</strong>
+                <strong>{{ job_match.keyword_match_percentage }}%</strong>
             </div>
 
             <div class="progress-track">
@@ -1471,16 +1503,23 @@
         {% endfor %}
         {% endif %}
 
-        <h3 class="ats-subheading">Matching Skills ({{ job_match.matching_skills|length }})</h3>
-        {% if job_match.matching_skills %}
+        {% for label, skills in [
+            ("Required skills", job_match.required_skills),
+            ("Preferred skills", job_match.preferred_skills),
+            ("Optional skills", job_match.optional_skills),
+            ("Unclear requirements", job_match.unclear_skills)
+        ] %}
+            {% if skills %}
+            <h3 class="ats-subheading">{{ label }}</h3>
             <div class="skill-list">
-                {% for skill in job_match.matching_skills %}
-                    <span class="skill-tag">✓ {{ skill }}</span>
+                {% for skill in skills %}
+                <span class="skill-tag{% if skill in job_match.missing_required_skills %} missing{% endif %}">
+                    {{ skill }}{% if skill in job_match.matched_mentions %} (matched){% elif skill in job_match.missing_required_skills %} (missing){% endif %}
+                </span>
                 {% endfor %}
             </div>
-        {% else %}
-            <p class="ats-note">No matching skills detected from the job description requirements.</p>
-        {% endif %}
+            {% endif %}
+        {% endfor %}
 
         {% if job_match.semantically_related_skills %}
         <h3 class="ats-subheading">Semantically Related Skills ({{ job_match.semantically_related_skills|length }})</h3>
@@ -1490,21 +1529,6 @@
                 <span class="skill-tag semantic">~ {{ item.required_skill }} (relates to {{ item.matched_skill }} &middot; {{ item.similarity }}%)</span>
             {% endfor %}
         </div>
-        {% endif %}
-
-        <h3 class="ats-subheading">Missing Skills ({{ job_match.missing_skills|length }})</h3>
-        {% if job_match.missing_skills %}
-            <div class="skill-list">
-                {% for skill in job_match.missing_skills %}
-                    <span class="skill-tag missing">✗ {{ skill }}</span>
-                {% endfor %}
-            </div>
-        {% else %}
-            {% if job_match.total_required > 0 %}
-                <p class="ats-note">Great job! Your resume covers all detected skills for this role.</p>
-            {% else %}
-                <p class="ats-note">No specific technical skill requirements were found in the job description.</p>
-            {% endif %}
         {% endif %}
 
         {% if job_match.jd_details and (job_match.jd_details.seniority_level != 'Unspecified' or job_match.jd_details.min_experience_years is not none or job_match.jd_details.education_requirements) %}
@@ -1521,16 +1545,6 @@
         </div>
         {% endif %}
 
-        {% if job_match.nice_to_have_skills %}
-        <p class="ats-note">
-            <strong>Weighted Priority:</strong>
-            Must-Have Skills Matched: {{ job_match.matching_required_skills|length }} / {{ job_match.must_have_skills|length }}
-            &middot;
-            Nice-to-Have Skills Matched: {{ job_match.matching_preferred_skills|length }} / {{ job_match.nice_to_have_skills|length }}
-        </p>
-        {% endif %}
-
-        <p class="ats-note" style="margin-top: 20px; font-style: italic; border-top: 1px solid #eeedf6; padding-top: 12px;">
         <p class="ats-note" style="margin-top: 20px; font-style: italic; border-top: 1px solid var(--border, #eeedf6); padding-top: 12px;">
             ✦ {{ job_match.disclaimer }}
         </p>
@@ -1557,6 +1571,26 @@
                 <strong>{{ role.title }}</strong> ({{ role.period }} &middot; {{ role.seniority_level }})
                 — {{ role.section }}
             </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
+        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
+        <ul class="suggestions-list">
+            {% for item in skill_proficiency.skills %}
+            <li>
+                <strong>{{ item.skill }}</strong>
+                — {{ item.duration_label }}
+                &middot; <em>{{ item.recency_tier }}</em>
+                &middot; {{ item.proficiency_level }}
+                {% if item.contexts %}
+                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
     <!-- Skill Substantiation & Claim Consistency Audit -->
     {% if integrity_audit %}
     <section class="result-card" id="integrityAuditCard">
@@ -1631,22 +1665,6 @@
         </ul>
         {% endif %}
 
-        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
-        <ul class="suggestions-list">
-            {% for item in skill_proficiency.skills %}
-            <li>
-                <strong>{{ item.skill }}</strong>
-                — {{ item.duration_label }}
-                &middot; <em>{{ item.recency_tier }}</em>
-                &middot; {{ item.proficiency_level }}
-                {% if item.contexts %}
-                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
-                {% endif %}
-            </li>
-            {% endfor %}
-        </ul>
-    </section>
-    {% endif %}
         {% if integrity_audit.recommendations %}
         <h3 class="ats-subheading">Integrity Recommendations</h3>
         <ul class="suggestions-list">
@@ -1709,6 +1727,10 @@
                     ⬇ Export as .MD
                 </button>
             </form>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Multi-Role Portfolio Matcher -->
     {% if multi_role_match and multi_role_match.has_roles %}
     <section class="result-card" id="multiRoleDashboard">
@@ -1892,7 +1914,9 @@
                 <span class="tag" style="background: var(--surface-soft, #f3f0fc); color: var(--accent, #7054d9); font-weight: 600;">
                     3-Phase Action Plan
                 </span>
+                {% if roadmap_id %}
                 <a href="{{ url_for('view_roadmap', roadmap_id=roadmap_id) }}" class="back-link" style="font-size: 12px; margin: 0;">Open Full View ↗</a>
+                {% endif %}
             </div>
         </div>
 
@@ -1937,7 +1961,8 @@
                     <label class="task-card" id="card_{{ task.id }}" style="display: flex; gap: 12px; align-items: flex-start; padding: 12px; background: var(--surface-soft, #faf9fe); border-radius: 8px; border: 1px solid var(--border, #eef0f6); cursor: pointer; transition: all 0.2s ease;">
                         <input type="checkbox"
                                class="roadmap-task-checkbox"
-                               data-roadmap-id="{{ roadmap_id }}"
+                               {% if not roadmap_id %}disabled{% endif %}
+                               data-roadmap-id="{{ roadmap_id or '' }}"
                                data-task-id="{{ task.id }}"
                                data-save-url="{{ url_for('toggle_roadmap_task') }}"
                                data-priority="{{ task.priority }}"
