@@ -13,7 +13,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from analyzer.section_detector import extract_sections
-from analyzer.skills_extractor import extract_skills
+from analyzer.skills_extractor import extract_skills, filter_skills_in_text
 
 # Regex patterns for Education content evaluation
 DEGREE_PATTERN = re.compile(
@@ -129,7 +129,7 @@ def _analyze_education(text: str) -> Dict[str, Any]:
     }
 
 
-def _analyze_skills(text: str) -> Dict[str, Any]:
+def _analyze_skills(text: str, candidate_skills: Optional[List[str]] = None) -> Dict[str, Any]:
     """Evaluate quality and completeness of Skills section."""
     clean = (text or "").strip()
     if not clean:
@@ -149,7 +149,11 @@ def _analyze_skills(text: str) -> Dict[str, Any]:
 
     words = clean.split()
     word_count = len(words)
-    detected_skills = extract_skills(clean)
+    detected_skills = (
+        filter_skills_in_text(clean, candidate_skills)
+        if candidate_skills is not None
+        else extract_skills(clean)
+    )
     num_skills = len(detected_skills)
 
     has_categories = any(
@@ -203,7 +207,7 @@ def _analyze_skills(text: str) -> Dict[str, Any]:
     }
 
 
-def _analyze_projects(text: str) -> Dict[str, Any]:
+def _analyze_projects(text: str, candidate_skills: Optional[List[str]] = None) -> Dict[str, Any]:
     """Evaluate quality and completeness of Projects section."""
     clean = (text or "").strip()
     if not clean:
@@ -223,7 +227,11 @@ def _analyze_projects(text: str) -> Dict[str, Any]:
 
     words = clean.split()
     word_count = len(words)
-    detected_skills = extract_skills(clean)
+    detected_skills = (
+        filter_skills_in_text(clean, candidate_skills)
+        if candidate_skills is not None
+        else extract_skills(clean)
+    )
     has_action_verbs = bool(PROJECT_ACTION_PATTERN.search(clean))
     has_bullets = any(clean.startswith(b) or ("\n" + b) in clean for b in ["-", "•", "*", "▪", "◦"]) or ("\n" in clean)
 
@@ -415,6 +423,7 @@ def _analyze_generic_optional_section(name: str, text: str) -> Dict[str, Any]:
 def analyze_section_quality(
     resume_text: Optional[str],
     resume_sections: Optional[Dict[str, str]] = None,
+    skills: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Perform detailed quality and completeness analysis across resume sections.
     
@@ -443,8 +452,8 @@ def analyze_section_quality(
 
     analyzed_sections: Dict[str, Dict[str, Any]] = {
         "education": _analyze_education(sections.get("education", "")),
-        "skills": _analyze_skills(sections.get("skills", "")),
-        "projects": _analyze_projects(sections.get("projects", "")),
+        "skills": _analyze_skills(sections.get("skills", ""), candidate_skills=skills),
+        "projects": _analyze_projects(sections.get("projects", ""), candidate_skills=skills),
         "experience": _analyze_experience(sections.get("experience", "")),
     }
 

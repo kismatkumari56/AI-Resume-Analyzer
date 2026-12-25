@@ -11,7 +11,7 @@ Analyzes project descriptions in resumes by:
 import re
 from typing import Any, Dict, List, Optional
 
-from analyzer.skills_extractor import extract_skills
+from analyzer.skills_extractor import extract_skills, filter_skills_in_text
 from analyzer.section_detector import extract_sections
 
 # Action verbs indicating candidate contribution / implementation
@@ -185,6 +185,7 @@ def _extract_project_blocks(projects_text: str) -> List[Dict[str, str]]:
 def check_project_descriptions(
     resume_text: Optional[str],
     resume_sections: Optional[Dict[str, str]] = None,
+    skills: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Analyze the quality and completeness of project descriptions in a resume.
     
@@ -210,13 +211,10 @@ def check_project_descriptions(
             "sample_templates": SAMPLE_TEMPLATES,
         }
 
-    # Retrieve projects section
-    projects_text = ""
-    if resume_sections and "projects" in resume_sections:
+    # Retrieve projects section without re-running section detection when already computed
+    if resume_sections is not None:
         projects_text = (resume_sections.get("projects") or "").strip()
-    
-    if not projects_text:
-        # Fallback: extract sections from text
+    else:
         extracted = extract_sections(resume_text)
         projects_text = (extracted.get("projects") or "").strip()
 
@@ -257,7 +255,11 @@ def check_project_descriptions(
         word_count = len(words)
 
         # 1. Detect technologies
-        detected_tech = extract_skills(full_text)
+        detected_tech = (
+            filter_skills_in_text(full_text, skills)
+            if skills is not None
+            else extract_skills(full_text)
+        )
         has_technologies = len(detected_tech) > 0
 
         # 2. Detect objectives
