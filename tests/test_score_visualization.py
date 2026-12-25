@@ -76,7 +76,7 @@ class ScoreRingTests(unittest.TestCase):
         }
 
         with mock_resume_document(SAMPLE_RESUME), \
-                patch("app.calculate_resume_score", return_value=score_data):
+                patch("analyzer.analysis_pipeline.calculate_resume_score", return_value=score_data):
             return self.upload()
 
     @staticmethod

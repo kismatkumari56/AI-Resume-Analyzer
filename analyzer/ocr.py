@@ -74,11 +74,11 @@ def extract_text_from_image(image: Any) -> str:
             "Please install Tesseract-OCR to analyze scanned PDF resumes."
         )
     except pytesseract.TesseractError as err:
-        raise OCRError(f"OCR processing failed: {err.message or str(err)}")
+        raise OCRError("OCR processing failed. Tesseract OCR could not read this page.") from err
     except OCRError:
         raise
     except Exception as err:
-        raise OCRError(f"OCR processing failed: {str(err)}")
+        raise OCRError("OCR processing failed. Please try a clearer scan or a text-based PDF.") from err
 
 
 def close_page_images(images):
