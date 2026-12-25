@@ -133,6 +133,10 @@
     </section>
     
 
+{% if simulation %}
+    {% include "_score_simulator.html" %}
+{% endif %}
+
 <!-- Score Breakdown -->
 <section class="result-card">
 
@@ -215,6 +219,8 @@
         {% for note in calibration.explanations %}
             <div class="suggestion" style="margin: 8px 0; font-size: 13px;">✦ {{ note }}</div>
         {% endfor %}
+    </details>
+    {% endif %}
     {% if improvement_areas %}
     <div style="margin-top: 20px; padding: 14px; background: var(--surface-soft); border-left: 3px solid #d97706; border-radius: 8px;">
         <strong style="font-size: 13px; color: var(--heading);">Areas for Score Improvement ({{ improvement_areas|length }})</strong>
@@ -1557,6 +1563,26 @@
                 <strong>{{ role.title }}</strong> ({{ role.period }} &middot; {{ role.seniority_level }})
                 — {{ role.section }}
             </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
+        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
+        <ul class="suggestions-list">
+            {% for item in skill_proficiency.skills %}
+            <li>
+                <strong>{{ item.skill }}</strong>
+                — {{ item.duration_label }}
+                &middot; <em>{{ item.recency_tier }}</em>
+                &middot; {{ item.proficiency_level }}
+                {% if item.contexts %}
+                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
     <!-- Skill Substantiation & Claim Consistency Audit -->
     {% if integrity_audit %}
     <section class="result-card" id="integrityAuditCard">
@@ -1631,22 +1657,6 @@
         </ul>
         {% endif %}
 
-        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
-        <ul class="suggestions-list">
-            {% for item in skill_proficiency.skills %}
-            <li>
-                <strong>{{ item.skill }}</strong>
-                — {{ item.duration_label }}
-                &middot; <em>{{ item.recency_tier }}</em>
-                &middot; {{ item.proficiency_level }}
-                {% if item.contexts %}
-                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
-                {% endif %}
-            </li>
-            {% endfor %}
-        </ul>
-    </section>
-    {% endif %}
         {% if integrity_audit.recommendations %}
         <h3 class="ats-subheading">Integrity Recommendations</h3>
         <ul class="suggestions-list">
@@ -1709,6 +1719,10 @@
                     ⬇ Export as .MD
                 </button>
             </form>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Multi-Role Portfolio Matcher -->
     {% if multi_role_match and multi_role_match.has_roles %}
     <section class="result-card" id="multiRoleDashboard">

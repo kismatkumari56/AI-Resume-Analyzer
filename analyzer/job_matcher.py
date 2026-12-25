@@ -6,8 +6,7 @@ using sentence embeddings, and combines keyword matching with semantic analysis.
 """
 
 import logging
-import re
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set
 
 from analyzer.semantic_matcher import (
     DEFAULT_SEMANTIC_THRESHOLD,
@@ -127,8 +126,7 @@ def extract_job_skills(text: Optional[str]) -> List[str]:
                 combined_aliases[alias_low] = canonical
 
     for alias, canonical_name in combined_aliases.items():
-        pattern = r'(?<![\w#+])' + re.escape(alias) + r'(?![\w#+])'
-        if re.search(pattern, text_lower):
+        if alias not in SKILL_ALIASES and _compile_term(alias).search(text):
             found.add(normalize_skill(canonical_name))
     # 2. Match aliases using context-aware boundaries
     for canonical_name, pattern in _JOB_ALIAS_PATTERNS:
@@ -232,17 +230,6 @@ def match_resume_to_job(
         "seniority_level": parsed_jd["seniority_level"],
     }
 
-    # Normalize resume skills via canonical skill taxonomy graph
-    resume_skills_canonical: Set[str] = set()
-    for s in (resume_skills or []):
-        s_clean = s.strip()
-        if not s_clean:
-            continue
-        canonical = SKILL_ALIASES.get(s_clean.lower(), normalize_skill(s_clean))
-        canonical = normalize_skill(canonical)
-        matched_title = next(
-            (js for js in JOB_SKILLS if are_equivalent(js, canonical)),
-            canonical
     # Handle case where no recognizable skills are detected in the job description early
     if not required:
         explanation = (
@@ -251,8 +238,6 @@ def match_resume_to_job(
             f"{HIRING_DISCLAIMER}"
         )
 
-    # Keyword intersection (alias-normalized via taxonomy graph)
-    # Weighted Keyword Intersection (Must-Have weight=2.0, Nice-to-Have weight=1.0)
         return {
             "matching_skills": [],
             "exact_matching_skills": [],
@@ -289,19 +274,16 @@ def match_resume_to_job(
             matching.append(req)
         else:
             initial_missing.append(req)
-    matching_required = [s for s in must_have_skills if s.lower() in resume_skills_lower]
-    missing_required = [s for s in must_have_skills if s.lower() not in resume_skills_lower]
-    matching_preferred = [s for s in nice_to_have_skills if s.lower() in resume_skills_lower]
-    missing_preferred = [s for s in nice_to_have_skills if s.lower() not in resume_skills_lower]
-
-    matching = [req for req in required if req.lower() in resume_skills_lower]
-    initial_missing = [req for req in required if req.lower() not in resume_skills_lower]
+    matched_names = {skill.lower() for skill in matching}
+    matching_required = [s for s in must_have_skills if s.lower() in matched_names]
+    missing_required = [s for s in must_have_skills if s.lower() not in matched_names]
+    matching_preferred = [s for s in nice_to_have_skills if s.lower() in matched_names]
+    missing_preferred = [s for s in nice_to_have_skills if s.lower() not in matched_names]
 
     # Identify domain-hierarchy matches (e.g. PyTorch -> Deep Learning, PostgreSQL -> SQL)
     domain_related_skills = find_domain_matches(resume_skills_canonical, initial_missing)
 
     total_required = len(required)
-    total_matching = len(matching)
 
     total_weight = (
         len(must_have_skills) * REQUIRED_SKILL_WEIGHT
@@ -310,11 +292,6 @@ def match_resume_to_job(
     matched_weight = (
         len(matching_required) * REQUIRED_SKILL_WEIGHT
         + len(matching_preferred) * PREFERRED_SKILL_WEIGHT
-    )
-    keyword_percentage = (
-        round((matched_weight / total_weight) * 100)
-        if total_weight > 0
-        else 0
     )
     exact_matching_count = len(matching)
 
@@ -363,45 +340,10 @@ def match_resume_to_job(
     semantic_matching_count = len(semantically_related)
     total_matching = exact_matching_count + semantic_matching_count
 
-        return {
-            "matching_skills": [],
-            "semantically_related_skills": [],
-            "domain_related_skills": [],
-            "missing_skills": [],
-            "required_skills": [],
-            "missing_skills": [],
-            "required_skills": [],
-            "must_have_skills": [],
-            "nice_to_have_skills": [],
-            "matching_required_skills": [],
-            "missing_required_skills": [],
-            "matching_preferred_skills": [],
-            "missing_preferred_skills": [],
-            "jd_details": {
-                "min_experience_years": None,
-                "education_requirements": [],
-                "seniority_level": "Unspecified",
-            },
-            "match_percentage": 0,
-            "keyword_match_percentage": 0,
-            "semantic_match_percentage": semantic_sim,
-            "section_similarities": section_similarities,
-            "total_required": 0,
-            "total_matching": 0,
-            "has_job_description": True,
-            "explanation": explanation,
-            "disclaimer": HIRING_DISCLAIMER,
-            "semantic_status": semantic_status,
-        }
-    # Weighted skill match score: 1.0 per exact match + proportional partial credit for semantic matches
-    weighted_score = exact_matching_count + sum(
-        (s.get("similarity", 60) / 100.0) for s in semantically_related
-    )
-    keyword_percentage = (
-        round((weighted_score / total_required) * 100)
-        if total_required > 0
-        else 0
-    )
+    for item in semantically_related:
+        weight = REQUIRED_SKILL_WEIGHT if item["required_skill"] in must_have_skills else PREFERRED_SKILL_WEIGHT
+        matched_weight += weight * item.get("similarity", 60) / 100
+    keyword_percentage = min(100, round(100 * matched_weight / total_weight)) if total_weight else 0
 
     # Calculate combined match percentage and explanation
     if resume_text is not None and semantic_sim is not None:
@@ -456,12 +398,6 @@ def match_resume_to_job(
                 f"Identified {len(semantically_related)} semantically related skill(s): "
                 + ", ".join(related_items) + "."
             )
-        else:
-            explanation_parts = [
-                f"Match percentage measures skill overlap: "
-                f"({exact_matching_count} matching / {total_required} required) × 100 = {keyword_percentage}%."
-            ]
-
         if semantic_status == "error":
             explanation_parts.append(
                 f"Note: Semantic NLP analysis encountered an error ({semantic_error}); "
