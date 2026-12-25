@@ -23,7 +23,7 @@ JS_FRAMEWORK_WORDS = ["node", "react", "vue", "express", "next", "angular"]
 _SPACE = r"[^\S\n]"
 
 _BEFORE_AMBIGUOUS = (
-    r"(?:^|[,;:|/•·●▪*(\[–-]|\b(?:in|of|with|using|and|or)\b|&)"
+    r"(?:^|[,;:|/•·●▪*(\[–-]|\b(?:in|of|with|use|uses|using|and|or)\b|&)"
     + _SPACE + r"*"
 )
 _AFTER_AMBIGUOUS = (

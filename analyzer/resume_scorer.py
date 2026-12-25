@@ -46,12 +46,14 @@ def calculate_resume_score(
     extracted_links: Optional[Dict[str, Any]] = None,
     *,
     include_spans: bool = False,
+    found_skills: Optional[list[str]] = None,
 ) -> Dict[str, Any]:
     """Calculate an explainable resume score with multi-category breakdown.
 
     Args:
         text: Plain text extracted from candidate's resume.
         extracted_links: Optional structured link summary from link_extractor.
+        found_skills: Precomputed canonical skills, including translated matches.
         include_spans: Attach text offsets to relevant category details.
 
     Returns:
@@ -199,10 +201,13 @@ def calculate_resume_score(
         for cat, skills in skill_manager.get_categories().items()
         if cat.lower() != "soft skills"
     }
-    detected_skills = skill_manager.extract_skills(
-        text,
-        custom_dictionary=tech_categories if tech_categories else None,
-    )
+    if found_skills is None:
+        detected_skills = skill_manager.extract_skills(
+            text, custom_dictionary=tech_categories or None,
+        )
+    else:
+        technical = {skill for category in tech_categories.values() for skill in category}
+        detected_skills = [skill for skill in dict.fromkeys(found_skills) if skill in technical]
 
     skills_score = min(len(detected_skills) * 2, 20)
 

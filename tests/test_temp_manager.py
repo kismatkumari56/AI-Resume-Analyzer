@@ -225,7 +225,7 @@ class AppTempFileIntegrationTests(unittest.TestCase):
 
     def test_failed_request_analysis_exception_triggers_cleanup(self):
         """Acceptance Criteria 3: Unexpected exceptions during processing trigger cleanup."""
-        with patch("app.extract_sections", side_effect=RuntimeError("Simulated pipeline crash")):
+        with patch("analyzer.analysis_pipeline.calculate_resume_score", side_effect=RuntimeError("Simulated pipeline crash")):
             response = self.client.post(
                 "/analyze",
                 data={"resume": (io.BytesIO(create_sample_pdf_bytes()), "resume.pdf")},
