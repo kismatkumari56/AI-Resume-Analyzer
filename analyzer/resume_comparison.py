@@ -32,14 +32,15 @@ def analyze_version(filepath, job_description, version):
 
     links = document.links
     skills = extract_skills(text)
+    sections = extract_sections(text)
     score = calculate_resume_score(
-        text, extracted_links=links, include_spans=True
+        text, extracted_links=links, include_spans=True, found_skills=skills, resume_sections=sections
     )
     job_match = match_resume_to_job(
         skills,
         job_description,
         resume_text=text,
-        resume_sections=extract_sections(text),
+        resume_sections=sections,
     )
     excerpts = {}
 
