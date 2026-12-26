@@ -1540,6 +1540,50 @@
     </section>
     {% endif %}
 
+    <!-- Multi-Week Skill-Gap Learning Plan -->
+    {% if learning_plan and learning_plan.has_gaps %}
+    <section class="result-card" id="learningPlanCard">
+        <div class="card-header">
+            <h2>{{ learning_plan.duration_weeks }}-Week Skill-Gap Learning Roadmap</h2>
+            <span class="badge">{{ learning_plan.total_estimated_hours }} Est. Hours</span>
+        </div>
+
+        <p class="ats-note" style="margin-bottom: 14px;">
+            {{ learning_plan.summary }}
+        </p>
+
+        <h3 class="ats-subheading">Weekly Milestones &amp; Deliverable Checkpoints</h3>
+        {% for wk in learning_plan.weeks %}
+        <details open style="margin-bottom: 12px;">
+            <summary>
+                <strong>{{ wk.theme }}</strong>
+                (~{{ wk.estimated_hours }} hrs &middot; {{ wk.mode }})
+            </summary>
+            {% if wk.skills %}
+            <div class="skill-list" style="margin: 8px 0;">
+                {% for s in wk.skills %}
+                <span class="skill-tag">{{ s.skill }} ({{ s.impact_tier }} Impact &middot; {{ s.estimated_hours }}h)</span>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <ul class="suggestions-list">
+                {% for cp in wk.checkpoints %}
+                <li>{{ cp }}</li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endfor %}
+
+        <div class="result-footer" style="margin-top: 16px;">
+            <form action="/export-learning-plan" method="post">
+                <input type="hidden" name="plan_json" value="{{ learning_plan_json }}">
+                <input type="hidden" name="format" value="markdown">
+                <button type="submit" class="hero-btn">⬇ Export Plan (.md)</button>
+            </form>
+            <form action="/export-learning-plan" method="post">
+                <input type="hidden" name="plan_json" value="{{ learning_plan_json }}">
+                <input type="hidden" name="format" value="json">
+                <button type="submit" class="hero-btn">⬇ Export Plan (.json)</button>
     <!-- Tone, Buzzword & Clarity Audit -->
     {% if clarity_audit %}
     <section class="result-card" id="clarityAuditCard">

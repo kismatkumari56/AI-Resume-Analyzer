@@ -36,6 +36,11 @@ from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
 from analyzer.interview_generator import generate_interview_questions
 from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.learning_planner import (
+    build_learning_plan,
+    export_learning_plan_json,
+    export_learning_plan_markdown,
+)
 from analyzer.portfolio_validator import validate_portfolio
 from analyzer.skill_proficiency import estimate_skill_proficiency
 from analyzer.revision_diff import compare_resume_revisions
@@ -394,6 +399,19 @@ def analyze():
             job_description=job_description,
         )
 
+        # Multi-Week Milestone Study & Skill-Gap Learning Plan
+        raw_weeks = request.form.get("plan_weeks", "").strip()
+        plan_weeks = int(raw_weeks) if raw_weeks in ("4", "8") else None
+        learning_plan = (
+            build_learning_plan(
+                job_match.get("missing_skills", []),
+                job_description=job_description,
+                weeks=plan_weeks,
+            )
+            if job_match.get("has_job_description")
+            else None
+        )
+
         # Results for the PDF report (sent back by the Download button)
         report = {
             "score": resume_score,
@@ -414,6 +432,7 @@ def analyze():
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
+            "learning_plan": learning_plan,
             "clarity_audit": clarity_audit,
             "portfolio_audit": portfolio_audit,
             "skill_proficiency": skill_proficiency,
@@ -535,6 +554,8 @@ def analyze():
             certifications=certifications,
             achievements=achievements,
             job_match=job_match,
+            learning_plan=learning_plan,
+            learning_plan_json=export_learning_plan_json(learning_plan) if learning_plan else "",
             job_description=job_description,
             duplicate_analysis=duplicate_analysis,
             skill_gap=skill_gap,
@@ -711,6 +732,35 @@ def download_report():
     )
 
 
+@app.route("/export-learning-plan", methods=["POST"])
+def export_learning_plan():
+    """Download the generated multi-week skill-gap learning plan as Markdown or JSON."""
+    export_format = (request.form.get("format") or "markdown").strip().lower()
+    raw_plan = request.form.get("plan_json", "")
+
+    try:
+        plan_data = json.loads(raw_plan)
+        if not isinstance(plan_data, dict):
+            raise ValueError("Plan payload must be a JSON object.")
+    except Exception:
+        return "Invalid learning plan data. Please run the analysis again.", 400
+
+    if export_format in ("json",):
+        content = export_learning_plan_json(plan_data)
+        return send_file(
+            io.BytesIO(content.encode("utf-8")),
+            mimetype="application/json",
+            as_attachment=True,
+            download_name="skill-gap-learning-plan.json",
+        )
+
+    content = export_learning_plan_markdown(plan_data)
+    return send_file(
+        io.BytesIO(content.encode("utf-8")),
+        mimetype="text/markdown; charset=utf-8",
+        as_attachment=True,
+        download_name="skill-gap-learning-plan.md",
+    )
 def _extract_optional_compare_upload(file_storage):
     """Safely extract text from an optional PDF/DOCX upload for comparison."""
     if not file_storage or not file_storage.filename:
