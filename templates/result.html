@@ -138,7 +138,7 @@
 
     <h2>Score Breakdown</h2>
 
-    {% set score_limits = {
+    {% set default_limits = {
         'Contact Information': 10,
         'Professional Summary': 10,
         'Technical Skills': 20,
@@ -147,6 +147,19 @@
         'Projects': 20,
         'Readability': 10
     } %}
+    {% set score_limits = calibration.weights if calibration else default_limits %}
+
+    {% if calibration %}
+    <p class="ats-note" style="margin-bottom: 14px;">
+        <strong>Active Profile: {{ calibration.profile_label }}</strong>
+        ({{ calibration.selection_mode|capitalize }})
+        &middot; Baseline Score: {{ calibration.baseline_score }} / 100
+        &middot; Delta:
+        <strong>
+            {% if calibration.score_delta > 0 %}+{{ calibration.score_delta }}{% else %}{{ calibration.score_delta }}{% endif %} pts
+        </strong>
+    </p>
+    {% endif %}
 
     {% if overall_explanation %}
     <p class="ats-note" style="margin-bottom: 20px;">
@@ -159,12 +172,22 @@
     <div class="score-row" style="margin-bottom: 20px;">
 
         <div class="score-label">
+            <span>
+                {{ category }}
+                {% if calibration and calibration.category_deltas[category].weight_shift != 0 %}
+                    <small style="color: #7054d9;">
+                        ({% if calibration.category_deltas[category].weight_shift > 0 %}+{% endif %}{{ calibration.category_deltas[category].weight_shift }} max weight)
+                    </small>
+                {% endif %}
+            </span>
+            <strong>{{ marks }} / {{ score_limits[category] }}</strong>
             <span>{{ category }}</span>
             <strong>{{ marks }} / {{ score_limits.get(category, 10) }}</strong>
         </div>
 
         <div class="progress-track">
             <div class="progress-fill"
+                 data-width="{{ (marks / score_limits[category] * 100)|round(1) if score_limits[category] else 0 }}">
                  data-width="{{ (marks / score_limits.get(category, 10) * 100)|round(1) }}">
             </div>
         </div>
@@ -185,6 +208,13 @@
 
     {% endfor %}
 
+    {% if calibration and calibration.explanations %}
+    <details style="margin-top: 16px;">
+        <summary><strong>View Calibration Weight Shifts &amp; Baseline Comparison</strong></summary>
+        <p class="ats-note" style="margin-top: 8px;">{{ calibration.selection_reason }}</p>
+        {% for note in calibration.explanations %}
+            <div class="suggestion" style="margin: 8px 0; font-size: 13px;">✦ {{ note }}</div>
+        {% endfor %}
     {% if improvement_areas %}
     <div style="margin-top: 20px; padding: 14px; background: var(--surface-soft); border-left: 3px solid #d97706; border-radius: 8px;">
         <strong style="font-size: 13px; color: var(--heading);">Areas for Score Improvement ({{ improvement_areas|length }})</strong>
@@ -1507,6 +1537,126 @@
     </section>
     {% endif %}
 
+    <!-- Temporal Skill Recency & Career Trajectory -->
+    {% if skill_proficiency and skill_proficiency.skills %}
+    <section class="result-card" id="skillProficiencyCard">
+        <div class="card-header">
+            <h2>Skill Recency &amp; Career Trajectory</h2>
+            <span class="badge">{{ skill_proficiency.stats.current_count }} Active / {{ skill_proficiency.stats.total_skills }} Total</span>
+        </div>
+
+        <p class="ats-note" style="margin-bottom: 14px;">
+            <strong>Career Progression:</strong> {{ skill_proficiency.trajectory_summary }}
+        </p>
+
+        {% if skill_proficiency.career_trajectory %}
+        <h3 class="ats-subheading">Role Progression Timeline</h3>
+        <ul class="suggestions-list">
+            {% for role in skill_proficiency.career_trajectory %}
+            <li>
+                <strong>{{ role.title }}</strong> ({{ role.period }} &middot; {{ role.seniority_level }})
+                — {{ role.section }}
+            </li>
+    <!-- Skill Substantiation & Claim Consistency Audit -->
+    {% if integrity_audit %}
+    <section class="result-card" id="integrityAuditCard">
+        <div class="card-header">
+            <h2>Skill Substantiation &amp; Claim Integrity</h2>
+            <span class="badge">{{ integrity_audit.integrity_status }}</span>
+        </div>
+
+        <div class="score-row">
+            <div class="score-label">
+                <span>Claim Integrity Score</span>
+                <strong>{{ integrity_audit.integrity_score }} / 100</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ integrity_audit.integrity_score }}"></div>
+            </div>
+        </div>
+
+        <div class="score-row">
+            <div class="score-label">
+                <span>Skill Substantiation Rate ({{ integrity_audit.substantiation.substantiated_count }} / {{ integrity_audit.substantiation.total_claimed }} backed by projects or experience)</span>
+                <strong>{{ integrity_audit.substantiation.substantiation_rate }}%</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ integrity_audit.substantiation.substantiation_rate }}"></div>
+            </div>
+        </div>
+
+        <h3 class="ats-subheading">Substantiated Skills ({{ integrity_audit.substantiation.substantiated_skills|length }})</h3>
+        {% if integrity_audit.substantiation.substantiated_skills %}
+            <ul class="suggestions-list">
+                {% for item in integrity_audit.substantiation.substantiated_skills %}
+                <li>
+                    <strong>✓ {{ item.skill }}</strong>
+                    ({{ item.evidence[0].section }}): "{{ item.evidence[0].snippet }}"
+                </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="ats-note">No skills had supporting project or experience bullets detected.</p>
+        {% endif %}
+
+        {% if integrity_audit.substantiation.unsubstantiated_skills %}
+        <h3 class="ats-subheading">Listed Only / Unsubstantiated Skills ({{ integrity_audit.substantiation.unsubstantiated_skills|length }})</h3>
+        <div class="skill-list">
+            {% for item in integrity_audit.substantiation.unsubstantiated_skills %}
+                <span class="skill-tag missing">! {{ item.skill }}</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <h3 class="ats-subheading">Portfolio &amp; Profile Link Audit ({{ integrity_audit.links.total_links }})</h3>
+        {% if integrity_audit.links.links %}
+            <ul class="suggestions-list">
+                {% for link in integrity_audit.links.links %}
+                <li>
+                    <strong>{{ link.platform }}</strong> [{{ link.status|upper }}]: {{ link.url }}
+                    {% if link.issue %} — {{ link.issue }}{% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="ats-note">No portfolio or social profile URLs detected in the resume.</p>
+        {% endif %}
+
+        {% if integrity_audit.timeline_anachronisms %}
+        <h3 class="ats-subheading">Technology Timeline Anachronisms ({{ integrity_audit.timeline_anachronisms|length }})</h3>
+        <ul class="suggestions-list">
+            {% for item in integrity_audit.timeline_anachronisms %}
+            <li><strong>⚠ {{ item.technology }}:</strong> {{ item.message }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
+        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
+        <ul class="suggestions-list">
+            {% for item in skill_proficiency.skills %}
+            <li>
+                <strong>{{ item.skill }}</strong>
+                — {{ item.duration_label }}
+                &middot; <em>{{ item.recency_tier }}</em>
+                &middot; {{ item.proficiency_level }}
+                {% if item.contexts %}
+                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+        {% if integrity_audit.recommendations %}
+        <h3 class="ats-subheading">Integrity Recommendations</h3>
+        <ul class="suggestions-list">
+            {% for rec in integrity_audit.recommendations %}
+            <li>{{ rec }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
 
     <!-- Evidence-Backed Cover Letter & Talking Points Generator -->
     {% if cover_letter and cover_letter.has_content %}
@@ -1910,6 +2060,13 @@
 
     <div class="result-footer">
         <a href="/" class="hero-btn">Analyze Another Resume →</a>
+
+        <form action="/compare" method="post">
+            <input type="hidden" name="resume_v1" value="{{ resume_text }}">
+            <input type="hidden" name="job_description" value="{{ job_description or '' }}">
+            <input type="hidden" name="prefill_only" value="1">
+            <button type="submit" class="hero-btn">⇄ Simulate Text Revision</button>
+        </form>
 
         <form action="/download-report" method="post">
             <input type="hidden" name="report" value="{{ report_json }}">

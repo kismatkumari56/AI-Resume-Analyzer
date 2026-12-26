@@ -26,7 +26,9 @@
 
         <a href="/" class="active">▦ Dashboard</a>
         <a href="#upload">↑ Upload Resume</a>
+        <a href="/compare">⇄ Compare Versions</a>
         <a href="{{ url_for('compare') }}">Compare Resumes</a>
+        <a href="/compare-versions">⇄ Side-by-Side (v1 vs v2)</a>
         <a href="#features">✧ Features</a>
 
         <div class="sidebar-bottom">
@@ -73,6 +75,9 @@
 
                 <a href="#upload" class="hero-btn">
                     Analyze My Resume →
+                </a>
+                <a href="/compare" class="hero-btn" style="margin-left: 10px;">
+                    ⇄ Compare Revisions
                 </a>
             </div>
 
@@ -189,6 +194,24 @@
                               style="width: 100%; padding: 12px 14px; border: 1px solid var(--border, #ddd8f3); border-radius: 10px; font-family: inherit; font-size: 13px; resize: vertical; line-height: 1.6; background: var(--surface, #ffffff); color: var(--text, #2d2b38);"></textarea>
                 </div>
 
+                <div class="job-description-box" style="margin-top: 20px; text-align: left;">
+                    <label for="scoring_profile" style="display: block; font-weight: 600; font-size: 14px; margin-bottom: 8px;">
+                        ⚖️ Select Scoring Calibration Profile
+                    </label>
+                    <p style="color: #9290a5; font-size: 12px; margin-bottom: 8px;">
+                        Automatically adapt section weights to your career level and domain, or choose a specific profile.
+                    </p>
+                    <select id="scoring_profile"
+                            name="scoring_profile"
+                            style="width: 100%; padding: 12px 14px; border: 1px solid #ddd8f3; border-radius: 12px; font-family: inherit; font-size: 13px; background: #ffffff;">
+                        <option value="auto" selected>Auto-Detect Best Profile (Recommended)</option>
+                        <option value="default">Standard Baseline (Default Fixed Weights)</option>
+                        <option value="student_fresher">Student / Fresher (Projects &amp; Education Focus)</option>
+                        <option value="backend_fullstack">Backend / Full Stack Engineer</option>
+                        <option value="data_ml_engineer">Data / ML Engineer</option>
+                        <option value="senior_lead">Senior / Staff / Lead Engineer (Experience Focus)</option>
+                    </select>
+                </div>
                 <!-- Multi-Role Portfolio Matcher (Compare up to 5 Target Roles) -->
                 <details style="margin-top: 22px; text-align: left; border: 1px solid #e4dcff; border-radius: 14px; padding: 16px; background: #faf9ff;">
                     <summary style="cursor: pointer; font-weight: 600; font-size: 14px; color: #7054d9;">

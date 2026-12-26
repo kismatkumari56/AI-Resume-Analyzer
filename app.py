@@ -1,5 +1,9 @@
+ fix/user-friendly-error-handling
+﻿import io
+
 import io
 from itertools import zip_longest
+
 import json
 import os
 import secrets
@@ -7,6 +11,8 @@ import sqlite3
 import threading
 import webbrowser
 
+from flask import Flask, jsonify, render_template, request, send_file
+from werkzeug.utils import secure_filename
 from docx.opc.exceptions import PackageNotFoundError
 from flask import (
     Flask, Request, abort, jsonify, redirect, render_template, request,
@@ -16,8 +22,7 @@ from analyzer.anonymizer import anonymize_resume, build_blind_screening_pdf
 
 from analyzer.docx_reader import DocxReadError, check_docx_file
 
-from analyzer.resume_extractor import extract_resume_text, extract_resume_structured, ExtractionResult
-from analyzer.link_extractor import extract_resume_links
+from analyzer.resume_extractor import extract_resume_text, extract_resume_document
 from analyzer.ocr import OCRError
 from analyzer.section_detector import extract_sections, section_evidence_references
 from analyzer.skills_extractor import extract_skills, get_suggestions
@@ -26,12 +31,17 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.integrity_verifier import verify_resume_integrity
 from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
 from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
 from analyzer.interview_generator import generate_interview_questions
 from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.skill_proficiency import estimate_skill_proficiency
+from analyzer.revision_diff import compare_resume_revisions
 from analyzer.report_generator import build_report
+from analyzer.scoring_profiles import SCORING_PROFILES, score_with_profile
+from analyzer.api_v1 import api_v1, error_response
 from analyzer.shortlist_exporter import export_shortlist
 from analyzer.resume_integrity import audit_resume_integrity
 from analyzer.multilingual import normalize_multilingual_resume
@@ -59,6 +69,7 @@ from analyzer.validator import (
     wants_json_response,
 )
 from analyzer.duplicate_detector import detect_duplicates
+from analyzer.resume_comparator import compare_resumes as compare_resume_versions
 from analyzer.skill_gap_analyzer import analyze_skill_gap, get_supported_roles
 from analyzer.roadmap_generator import (
     calculate_roadmap_progress,
@@ -77,6 +88,18 @@ from analyzer.temp_manager import (
 MAX_RESUME_BYTES = 10 * 1024 * 1024
 
 
+app.register_blueprint(api_v1)
+
+
+@app.errorhandler(413)
+def handle_request_entity_too_large(error):
+    if request.path.startswith("/api/v1/"):
+        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
+    return error, 413
+
+ALLOWED_EXTENSIONS = {".pdf", ".docx"}
+# The optional job description is cut to this many characters
+MAX_JOB_DESCRIPTION_LENGTH = 20000
 class ResumeRequest(Request):
     @property
     def max_content_length(self):
@@ -126,17 +149,12 @@ def analyze():
     )
 
     try:
-        # Save the uploaded resume.
         file.save(filepath)
 
-        # Extract text using the centralized format dispatcher.
-        resume_text = extract_resume_text(filepath)
-        try:
-            structured = extract_resume_structured(filepath)
-        except Exception:
-            # Preserve legacy string callers if a secondary provenance pass fails.
-            structured = ExtractionResult(1, resume_text, ())
-        section_evidence = section_evidence_references(structured)
+        document = extract_resume_document(filepath)
+        resume_text = document.text
+        extracted_links = document.links
+        section_evidence = section_evidence_references(document.structured)
 
         if not resume_text.strip():
             msg = f"No readable text found in this {file_type}."
@@ -148,14 +166,6 @@ def analyze():
                 legacy_200_for_html=True,
             )
 
-        # Extract embedded hyperlinks/contact URIs without mutating resume_text
-        extracted_links = extract_resume_links(
-            filepath,
-            resume_text=resume_text,
-            fail_silently=True,
-        )
-
-        # Multilingual Language Detection & Normalization (Issue #83)
         multilingual_analysis = normalize_multilingual_resume(resume_text)
         is_multilingual = multilingual_analysis["language"]["is_multilingual"]
         analysis_text = (
@@ -186,6 +196,24 @@ def analyze():
         # Generate Suggestions
         suggestions = get_suggestions(found_skills)
 
+        # Job description (optional) and scoring profile selection (Issue #161)
+        job_description = request.form.get("job_description", "")
+        job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
+        selected_profile = request.form.get("scoring_profile", "auto")
+
+        # Calculate Role-Calibrated Resume Score
+        calibration = score_with_profile(
+            resume_text,
+            profile_key=selected_profile,
+            job_description=job_description,
+            found_skills=found_skills,
+        )
+
+        resume_score = calibration["calibrated_score"]
+        score_breakdown = calibration["calibrated_breakdown"]
+
+        # Section-wise improvement recommendations
+        recommendations = generate_recommendations(resume_text)
         # Calculate Resume Score
         score_data = calculate_resume_score(analysis_text)
         score_data = calculate_resume_score(resume_text, extracted_links=extracted_links)
@@ -227,18 +255,22 @@ def analyze():
             resume_text,
             resume_sections=resume_sections
         )
+
         # Project Description Quality Analysis (Issue #52)
         project_analysis = check_project_descriptions(
             resume_text,
             resume_sections=resume_sections
         )
+
         # Action Verb Analysis (Issue #54)
         action_verb_analysis = analyze_action_verbs(
             resume_text,
             resume_sections=resume_sections
         )
+
         # Readability Analysis (Issue #55)
         readability_analysis = analyze_readability(resume_text)
+
         # Timeline & Date Consistency Analysis (Issue #53)
         timeline_analysis = check_timeline_consistency(
             resume_text,
@@ -255,6 +287,20 @@ def analyze():
             filepath=filepath,
             resume_text=resume_text,
             resume_sections=resume_sections,
+        )
+
+        # Skill Substantiation & Claim Consistency Audit
+        integrity_audit = verify_resume_integrity(
+            resume_text,
+            resume_sections=resume_sections,
+            found_skills=found_skills,
+        )
+
+        # Temporal Skill Recency & Career Trajectory Estimator
+        skill_proficiency = estimate_skill_proficiency(
+            resume_text,
+            resume_sections=resume_sections,
+            found_skills=found_skills,
         )
 
         # Job Description Matching
@@ -346,6 +392,7 @@ def analyze():
             "breakdown": score_breakdown,
             "skills": found_skills,
             "suggestions": suggestions,
+            "calibration": calibration,
             "interview_prep": interview_prep,
             "multilingual": multilingual_analysis,
             "ats_audit": ats_audit,
@@ -359,6 +406,8 @@ def analyze():
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
+            "skill_proficiency": skill_proficiency,
+            "integrity_audit": integrity_audit,
             "duplicate_analysis": duplicate_analysis,
             "skill_gap": skill_gap,
             "seniority_analysis": seniority_analysis,
@@ -379,6 +428,7 @@ def analyze():
         print("\n========== RESUME ANALYSIS ==========")
         print("DETECTED LANGUAGE:", multilingual_analysis["language"]["name"])
         print("DETECTED SKILLS:", found_skills)
+        print("SCORING PROFILE:", calibration.get("profile_key"))
         if multi_role_match and multi_role_match.get("has_roles"):
             print("MULTI-ROLE EVALUATED:", multi_role_match.get("total_roles_evaluated"))
         print("INTERVIEW QUESTIONS:", interview_prep.get("total_questions"), interview_prep.get("candidate_level"))
@@ -445,6 +495,7 @@ def analyze():
             resume_text=resume_text,
             resume_score=resume_score,
             score_breakdown=score_breakdown,
+            calibration=calibration,
 
             category_details=category_details,
             overall_explanation=overall_explanation,
@@ -454,6 +505,8 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            skill_proficiency=skill_proficiency,
+            integrity_audit=integrity_audit,
             cover_letter=cover_letter,
             cover_letter_json=json.dumps(cover_letter),
             interview_prep=interview_prep,
@@ -470,6 +523,7 @@ def analyze():
             certifications=certifications,
             achievements=achievements,
             job_match=job_match,
+            job_description=job_description,
             duplicate_analysis=duplicate_analysis,
             skill_gap=skill_gap,
             seniority_analysis=seniority_analysis,
@@ -645,6 +699,35 @@ def download_report():
     )
 
 
+def _extract_optional_compare_upload(file_storage):
+    """Safely extract text from an optional PDF/DOCX upload for comparison."""
+    if not file_storage or not file_storage.filename:
+        return None, None
+
+    original_name = file_storage.filename
+    extension = os.path.splitext(original_name)[1].lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        return None, "Only PDF and DOCX files are allowed for resume comparison."
+
+    safe_name = secure_filename(original_name)
+    if not safe_name:
+        return None, "Invalid filename."
+
+    temp_path = os.path.join(app.config["UPLOAD_FOLDER"], f"{uuid.uuid4().hex}_{safe_name}")
+    try:
+        file_storage.save(temp_path)
+        extracted = extract_resume_text(temp_path)
+        return extracted or "", None
+    except DocxReadError as error:
+        return None, str(error)
+    except Exception:
+        return None, "Unable to read the uploaded file for comparison."
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 @app.route("/export-shortlist", methods=["POST"])
 def export_shortlist_route():
 
@@ -982,6 +1065,91 @@ def _extract_uploaded_resume_text(uploaded_file) -> str:
 
 @app.route("/compare", methods=["GET", "POST"])
 def compare_resumes():
+    """Compare baseline (v1) and revised (v2) resumes as HTML UI or JSON API."""
+    if request.method == "GET":
+        return render_template(
+            "compare.html",
+            resume_v1="",
+            resume_v2="",
+            job_description="",
+            diff_result=None,
+            error_message=None,
+        )
+
+    is_json_request = request.is_json or (
+        request.args.get("format") == "json"
+        or "application/json" in request.headers.get("Accept", "")
+    )
+
+    if request.is_json:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid JSON payload."}), 400
+        v1_text = str(payload.get("resume_v1") or "")
+        v2_text = str(payload.get("resume_v2") or "")
+        jd_text = str(payload.get("job_description") or "")[:MAX_JOB_DESCRIPTION_LENGTH]
+        diff_result = compare_resume_revisions(v1_text, v2_text, job_description=jd_text)
+        return jsonify(diff_result), 200
+
+    v1_text = request.form.get("resume_v1", "")
+    v2_text = request.form.get("resume_v2", "")
+    jd_text = request.form.get("job_description", "")[:MAX_JOB_DESCRIPTION_LENGTH]
+
+    uploaded_v1, err_v1 = _extract_optional_compare_upload(request.files.get("file_v1"))
+    if err_v1:
+        if is_json_request:
+            return jsonify({"error": err_v1}), 400
+        return render_template(
+            "compare.html",
+            resume_v1=v1_text,
+            resume_v2=v2_text,
+            job_description=jd_text,
+            diff_result=None,
+            error_message=err_v1,
+        ), 400
+
+    uploaded_v2, err_v2 = _extract_optional_compare_upload(request.files.get("file_v2"))
+    if err_v2:
+        if is_json_request:
+            return jsonify({"error": err_v2}), 400
+        return render_template(
+            "compare.html",
+            resume_v1=v1_text,
+            resume_v2=v2_text,
+            job_description=jd_text,
+            diff_result=None,
+            error_message=err_v2,
+        ), 400
+
+    if uploaded_v1 is not None:
+        v1_text = uploaded_v1
+    if uploaded_v2 is not None:
+        v2_text = uploaded_v2
+
+    # When launched via "Simulate Text Revision" from result.html, prefill v2 with v1 for quick editing
+    if request.form.get("prefill_only") == "1":
+        return render_template(
+            "compare.html",
+            resume_v1=v1_text,
+            resume_v2=v2_text or v1_text,
+            job_description=jd_text,
+            diff_result=None,
+            error_message=None,
+        )
+
+    diff_result = compare_resume_revisions(v1_text, v2_text, job_description=jd_text)
+
+    if is_json_request:
+        return jsonify(diff_result), 200
+
+    return render_template(
+        "compare.html",
+        resume_v1=v1_text,
+        resume_v2=v2_text,
+        job_description=jd_text,
+        diff_result=diff_result,
+        error_message=None,
+    )
     """Compare two resume versions or benchmark a revised upload against the active session."""
     baseline_session = session.get("last_analysis_snapshot")
 
@@ -1076,6 +1244,119 @@ def download_comparison_report():
     )
 
 
+def _extract_uploaded_resume_for_compare(file_storage, extension):
+    """Save an uploaded resume to a temp file, extract its text, and clean up."""
+    filepath = os.path.join(
+        app.config["UPLOAD_FOLDER"],
+        generate_secure_filename(extension),
+    )
+    try:
+        file_storage.save(filepath)
+        text = extract_resume_text(filepath)
+        return text, filepath
+    finally:
+        remove_temp_file(filepath)
+        try:
+            file_storage.close()
+        except (OSError, ValueError):
+            pass
+
+
+@app.route("/compare-versions", methods=["GET", "POST"])
+@app.route("/api/compare", methods=["POST"])
+def compare_versions_route():
+    """Compare two resume versions (Before vs. After) side by side."""
+    if request.method == "GET":
+        return render_template("compare_versions.html", comparison=None, error=None)
+
+    valid_v1, file_v1, ext_v1, err_v1 = validate_resume_upload(
+        request,
+        field_name="resume_v1",
+        missing_message="Please upload the baseline (Before / v1) resume.",
+    )
+    if not valid_v1:
+        if wants_json_response(request):
+            return err_v1
+        return render_template("compare_versions.html", comparison=None, error=err_v1[0]), 400
+
+    valid_v2, file_v2, ext_v2, err_v2 = validate_resume_upload(
+        request,
+        field_name="resume_v2",
+        missing_message="Please upload the updated (After / v2) resume.",
+    )
+    if not valid_v2:
+        if wants_json_response(request):
+            return err_v2
+        return render_template("compare_versions.html", comparison=None, error=err_v2[0]), 400
+
+    try:
+        text_v1, _ = _extract_uploaded_resume_for_compare(file_v1, ext_v1)
+        text_v2, _ = _extract_uploaded_resume_for_compare(file_v2, ext_v2)
+
+        if not text_v1.strip() or not text_v2.strip():
+            empty_label = "Before (v1)" if not text_v1.strip() else "After (v2)"
+            msg = f"No readable text found in the {empty_label} resume."
+            if wants_json_response(request):
+                return format_error_response(
+                    message=msg,
+                    status_code=422,
+                    error_code="EMPTY_DOCUMENT_TEXT",
+                    request=request,
+                )
+            return render_template("compare_versions.html", comparison=None, error=msg), 422
+
+        label_v1 = file_v1.filename or "Before (v1)"
+        label_v2 = file_v2.filename or "After (v2)"
+        comparison = compare_resume_versions(
+            text_v1,
+            text_v2,
+            label_before=label_v1,
+            label_after=label_v2,
+        )
+
+        if wants_json_response(request):
+            return jsonify({"status": "success", "comparison": comparison}), 200
+
+        return render_template("compare_versions.html", comparison=comparison, error=None)
+
+    except (DocxReadError, PackageNotFoundError) as error:
+        msg = (
+            "One of the uploaded files is not a valid DOCX document."
+            if isinstance(error, PackageNotFoundError)
+            else str(error)
+        )
+        if wants_json_response(request):
+            return format_error_response(
+                message=msg,
+                status_code=400,
+                error_code="INVALID_DOCX_FILE",
+                request=request,
+            )
+        return render_template("compare_versions.html", comparison=None, error=msg), 400
+
+    except OCRError as error:
+        if wants_json_response(request):
+            return format_error_response(
+                message=str(error),
+                status_code=422,
+                error_code="OCR_PROCESSING_ERROR",
+                request=request,
+            )
+        return render_template("compare_versions.html", comparison=None, error=str(error)), 422
+
+    except Exception as error:
+        print("Comparison Error:", error)
+        msg = "Unable to compare these resumes. Please verify both files and try again."
+        if wants_json_response(request):
+            return format_error_response(
+                message=msg,
+                status_code=422,
+                error_code="COMPARISON_FAILED",
+                request=request,
+            )
+        return render_template("compare_versions.html", comparison=None, error=msg), 422
+
+
 if __name__ == "__main__":
 
     url = "http://127.0.0.1:5000"
@@ -1086,4 +1367,12 @@ if __name__ == "__main__":
         lambda: webbrowser.open_new(url)
     ).start()
 
+ fix/user-friendly-error-handling
+ fix/user-friendly-error-handling
+    app.run(debug=True, use_reloader=False)
+
     app.run(debug=debug_mode, use_reloader=False)
+
+
+    app.run(debug=debug_mode, use_reloader=False)
+

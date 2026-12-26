@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Compare Resumes — AI Resume Analyzer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</head>
+<body>
+
+<div class="result-container compare-container">
+
+    <header class="result-header">
+        <div class="result-topbar">
+            <a href="/" class="back-link">← Dashboard</a>
+
+            <button type="button" id="themeToggle" class="theme-toggle">
+                🌙 Dark Mode
+            </button>
+        </div>
+
+        <span class="tag">✦ SIDE-BY-SIDE COMPARISON</span>
+        <h1>Compare Resume Versions</h1>
+        <p>Upload your baseline (v1) and updated (v2) resumes to track score gains, ATS improvements, skills, and section changes.</p>
+    </header>
+
+    {% if error %}
+    <div class="compare-alert" role="alert">
+        ⚠ {{ error }}
+    </div>
+    {% endif %}
+
+    <section class="result-card compare-upload-card">
+        <form action="/compare-versions" method="POST" enctype="multipart/form-data">
+            <div class="compare-inputs-grid">
+                <div class="compare-drop-box">
+                    <span class="compare-version-badge">Before (v1)</span>
+                    <h3>Baseline Resume</h3>
+                    <p>Upload your original PDF or DOCX</p>
+                    <input type="file"
+                           id="resume_v1"
+                           name="resume_v1"
+                           accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                           required>
+                </div>
+
+                <div class="compare-drop-box">
+                    <span class="compare-version-badge after">After (v2)</span>
+                    <h3>Updated Resume</h3>
+                    <p>Upload your revised PDF or DOCX</p>
+                    <input type="file"
+                           id="resume_v2"
+                           name="resume_v2"
+                           accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                           required>
+                </div>
+            </div>
+
+            <div class="compare-submit-wrap">
+                <button type="submit" class="hero-btn compare-submit-btn">
+                    ⇄ Compare Resumes
+                </button>
+            </div>
+        </form>
+    </section>
+
+    {% if comparison %}
+    {% set before = comparison.before %}
+    {% set after = comparison.after %}
+    {% set s_delta = comparison.score_delta %}
+    {% set a_delta = comparison.ats_delta %}
+
+    <!-- Verdict Banner -->
+    <section class="result-card compare-verdict-card verdict-{{ comparison.summary.verdict }}">
+        <div class="compare-verdict-header">
+            <div>
+                <span class="compare-verdict-pill">{{ comparison.summary.verdict|upper }}</span>
+                <h2>{{ comparison.summary.headline }}</h2>
+            </div>
+            <div class="compare-delta-badges">
+                <div class="delta-pill {{ 'positive' if s_delta > 0 else ('negative' if s_delta < 0 else 'neutral') }}">
+                    <span>Score Delta</span>
+                    <strong>{{ '+' if s_delta > 0 else '' }}{{ s_delta }} pts</strong>
+                </div>
+                <div class="delta-pill {{ 'positive' if a_delta > 0 else ('negative' if a_delta < 0 else 'neutral') }}">
+                    <span>ATS Delta</span>
+                    <strong>{{ '+' if a_delta > 0 else '' }}{{ a_delta }} pts</strong>
+                </div>
+            </div>
+        </div>
+
+        {% if comparison.summary.improvements or comparison.summary.regressions %}
+        <div class="compare-highlights-grid">
+            {% if comparison.summary.improvements %}
+            <div class="highlight-col positive">
+                <h4>✅ Improvements</h4>
+                <ul>
+                    {% for item in comparison.summary.improvements %}
+                    <li>{{ item }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+
+            {% if comparison.summary.regressions %}
+            <div class="highlight-col negative">
+                <h4>⚠ Regressions</h4>
+                <ul>
+                    {% for item in comparison.summary.regressions %}
+                    <li>{{ item }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+    </section>
+
+    <!-- Side-by-Side Overview -->
+    <section class="compare-side-grid">
+        <div class="result-card compare-version-card">
+            <span class="compare-version-badge">Before (v1)</span>
+            <h3 class="compare-filename">{{ before.label }}</h3>
+            <div class="compare-metrics-row">
+                <div class="compare-metric">
+                    <span>Resume Score</span>
+                    <strong>{{ before.score }} / 100</strong>
+                </div>
+                <div class="compare-metric">
+                    <span>ATS Score</span>
+                    <strong>{{ before.ats_score }} / 100</strong>
+                </div>
+                <div class="compare-metric">
+                    <span>Skills</span>
+                    <strong>{{ before.skill_count }}</strong>
+                </div>
+                <div class="compare-metric">
+                    <span>Words</span>
+                    <strong>{{ before.word_count }}</strong>
+                </div>
+            </div>
+        </div>
+
+        <div class="result-card compare-version-card after">
+            <span class="compare-version-badge after">After (v2)</span>
+            <h3 class="compare-filename">{{ after.label }}</h3>
+            <div class="compare-metrics-row">
+                <div class="compare-metric">
+                    <span>Resume Score</span>
+                    <strong>{{ after.score }} / 100</strong>
+                </div>
+                <div class="compare-metric">
+                    <span>ATS Score</span>
+                    <strong>{{ after.ats_score }} / 100</strong>
+                </div>
+                <div class="compare-metric">
+                    <span>Skills</span>
+                    <strong>{{ after.skill_count }}</strong>
+                </div>
+                <div class="compare-metric">
+                    <span>Words</span>
+                    <strong>{{ after.word_count }}</strong>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Category Score Breakdown Diff -->
+    <section class="result-card">
+        <h2>Category Score Breakdown</h2>
+        <div class="compare-table-wrap">
+            <table class="compare-table">
+                <thead>
+                    <tr>
+                        <th>Category</th>
+                        <th>Before (v1)</th>
+                        <th>After (v2)</th>
+                        <th>Change</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in comparison.breakdown_diffs %}
+                    <tr>
+                        <td>{{ row.category }}</td>
+                        <td>{{ row.before }} / {{ row.max_score }}</td>
+                        <td>{{ row.after }} / {{ row.max_score }}</td>
+                        <td>
+                            <span class="delta-tag {{ 'positive' if row.delta > 0 else ('negative' if row.delta < 0 else 'neutral') }}">
+                                {{ '+' if row.delta > 0 else '' }}{{ row.delta }}
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- Skills Diff -->
+    <section class="result-card">
+        <h2>Skills Comparison</h2>
+        <div class="compare-skills-grid">
+            <div class="skill-diff-box gained">
+                <h4>＋ Gained ({{ comparison.skills_diff.gained|length }})</h4>
+                {% if comparison.skills_diff.gained %}
+                <div class="skill-chips">
+                    {% for skill in comparison.skills_diff.gained %}
+                    <span class="skill-chip gained">{{ skill }}</span>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="muted-text">No new skills added.</p>
+                {% endif %}
+            </div>
+
+            <div class="skill-diff-box removed">
+                <h4>− Removed ({{ comparison.skills_diff.removed|length }})</h4>
+                {% if comparison.skills_diff.removed %}
+                <div class="skill-chips">
+                    {% for skill in comparison.skills_diff.removed %}
+                    <span class="skill-chip removed">{{ skill }}</span>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="muted-text">No skills removed.</p>
+                {% endif %}
+            </div>
+
+            <div class="skill-diff-box retained">
+                <h4>✓ Retained ({{ comparison.skills_diff.retained|length }})</h4>
+                {% if comparison.skills_diff.retained %}
+                <div class="skill-chips">
+                    {% for skill in comparison.skills_diff.retained %}
+                    <span class="skill-chip retained">{{ skill }}</span>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="muted-text">No shared skills detected.</p>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+
+    <!-- Section-by-Section Diff -->
+    <section class="result-card">
+        <h2>Section-by-Section Diff</h2>
+        <div class="compare-table-wrap">
+            <table class="compare-table">
+                <thead>
+                    <tr>
+                        <th>Section</th>
+                        <th>Before (Words)</th>
+                        <th>After (Words)</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for sec in comparison.section_diffs %}
+                    <tr>
+                        <td>{{ sec.display_name }}</td>
+                        <td>{{ sec.before_words if sec.before_present else 'Missing' }}</td>
+                        <td>{{ sec.after_words if sec.after_present else 'Missing' }}</td>
+                        <td>
+                            <span class="status-badge status-{{ sec.status }}">
+                                {{ sec.status|capitalize }}
+                                {% if sec.word_delta != 0 and sec.before_present and sec.after_present %}
+                                ({{ '+' if sec.word_delta > 0 else '' }}{{ sec.word_delta }}w)
+                                {% endif %}
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% endif %}
+
+</div>
+
+</body>
+</html>

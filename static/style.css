@@ -1277,4 +1277,320 @@ button,
 [data-theme="dark"] .roadmap-save-error:not(:empty) {
     color: #ffaba5;
 }
+ feature/improve-resume-upload-ui
+
+/* =====================================
+   SIDE-BY-SIDE RESUME COMPARISON (v1 vs v2)
+===================================== */
+.compare-alert {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+    padding: 14px 18px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+    font-weight: 600;
+}
+
+[data-theme="dark"] .compare-alert {
+    background: rgba(239, 68, 68, 0.18);
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.35);
+}
+
+.compare-inputs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 20px;
+}
+
+.compare-drop-box {
+    border: 2px dashed var(--accent-dashed);
+    border-radius: 16px;
+    padding: 22px;
+    background: var(--surface-soft);
+    text-align: center;
+}
+
+.compare-drop-box h3 {
+    margin: 10px 0 4px;
+    color: var(--heading);
+}
+
+.compare-drop-box p {
+    margin: 0 0 14px;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.compare-drop-box input[type="file"] {
+    width: 100%;
+    font-size: 13px;
+}
+
+.compare-version-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+}
+
+.compare-version-badge.after {
+    background: #dcfce7;
+    color: #166534;
+}
+
+[data-theme="dark"] .compare-version-badge.after {
+    background: rgba(34, 197, 94, 0.2);
+    color: #86efac;
+}
+
+.compare-submit-wrap {
+    margin-top: 20px;
+    text-align: center;
+}
+
+.compare-verdict-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.compare-verdict-pill {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    margin-bottom: 6px;
+}
+
+.compare-delta-badges {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.delta-pill {
+    padding: 10px 16px;
+    border-radius: 12px;
+    text-align: center;
+    min-width: 110px;
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
+}
+
+.delta-pill span {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.delta-pill strong {
+    font-size: 18px;
+}
+
+.delta-pill.positive strong,
+.delta-tag.positive {
+    color: #16a34a;
+}
+
+.delta-pill.negative strong,
+.delta-tag.negative {
+    color: #dc2626;
+}
+
+.compare-highlights-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 16px;
+    margin-top: 18px;
+}
+
+.highlight-col {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--surface-soft);
+}
+
+.highlight-col h4 {
+    margin: 0 0 8px;
+}
+
+.highlight-col ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+}
+
+.compare-side-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 20px;
+}
+
+.compare-filename {
+    margin: 10px 0 14px;
+    word-break: break-word;
+    color: var(--heading);
+}
+
+.compare-metrics-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+}
+
+.compare-metric {
+    background: var(--surface-soft);
+    padding: 12px;
+    border-radius: 10px;
+}
+
+.compare-metric span {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.compare-metric strong {
+    font-size: 17px;
+    color: var(--heading);
+}
+
+.compare-table-wrap {
+    overflow-x: auto;
+}
+
+.compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.compare-table th,
+.compare-table td {
+    padding: 12px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+}
+
+.compare-table th {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.delta-tag {
+    font-weight: 700;
+}
+
+.compare-skills-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+}
+
+.skill-diff-box {
+    background: var(--surface-soft);
+    padding: 16px;
+    border-radius: 14px;
+}
+
+.skill-diff-box h4 {
+    margin: 0 0 10px;
+}
+
+.skill-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.skill-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.skill-chip.gained {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.skill-chip.removed {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.skill-chip.retained {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+}
+
+[data-theme="dark"] .skill-chip.gained {
+    background: rgba(34, 197, 94, 0.2);
+    color: #86efac;
+}
+
+[data-theme="dark"] .skill-chip.removed {
+    background: rgba(239, 68, 68, 0.2);
+    color: #fca5a5;
+}
+
+.status-badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--surface-soft);
+    color: var(--muted);
+}
+
+.status-badge.status-added,
+.status-badge.status-expanded {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.status-badge.status-removed,
+.status-badge.status-trimmed {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+[data-theme="dark"] .status-badge.status-added,
+[data-theme="dark"] .status-badge.status-expanded {
+    background: rgba(34, 197, 94, 0.2);
+    color: #86efac;
+}
+
+[data-theme="dark"] .status-badge.status-removed,
+[data-theme="dark"] .status-badge.status-trimmed {
+    background: rgba(239, 68, 68, 0.2);
+    color: #fca5a5;
+}
+
+.muted-text {
+    font-size: 13px;
+    color: var(--muted);
+    margin: 0;
+}
+
+@media (max-width: 768px) {
+    .compare-inputs-grid,
+    .compare-side-grid,
+    .compare-skills-grid {
+        grid-template-columns: 1fr;
+    }
+}
 

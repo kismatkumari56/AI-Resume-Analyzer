@@ -83,6 +83,8 @@ def format_error_response(
 
 def validate_resume_upload(
     request: Request,
+    field_name: str = "resume",
+    missing_message: str = "Please upload a resume.",
 ) -> Tuple[bool, Optional[FileStorage], Optional[str], Optional[Tuple[Any, int]]]:
     """Validate incoming resume upload request.
 
@@ -91,9 +93,9 @@ def validate_resume_upload(
         If valid: (True, file_storage, extension, None)
         If invalid: (False, None, None, (response, status_code))
     """
-    if "resume" not in request.files:
+    if field_name not in request.files:
         error_resp = format_error_response(
-            message="Please upload a resume.",
+            message=missing_message,
             status_code=400,
             error_code="MISSING_FILE",
             request=request,
@@ -101,7 +103,7 @@ def validate_resume_upload(
         )
         return False, None, None, error_resp
 
-    file = request.files["resume"]
+    file = request.files[field_name]
 
     if not file.filename or not file.filename.strip():
         error_resp = format_error_response(

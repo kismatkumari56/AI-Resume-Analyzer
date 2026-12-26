@@ -438,45 +438,10 @@ def extract_pdf_links(filepath: str, resume_text: str = "") -> List[Dict[str, An
 
     PDF annotations do not reliably store anchor text, so display_text is always None.
     """
-    records: List[Dict[str, Any]] = []
     reader = PdfReader(filepath)
 
     try:
-        for page in reader.pages:
-            try:
-                annots = _resolve_pdf_obj(page.get("/Annots"))
-                if not annots or not hasattr(annots, "__iter__"):
-                    continue
-
-                for annot_ref in annots:
-                    try:
-                        annot = _resolve_pdf_obj(annot_ref)
-                        if not annot or not hasattr(annot, "get"):
-                            continue
-                        if _resolve_pdf_obj(annot.get("/Subtype")) != "/Link":
-                            continue
-                        action = _resolve_pdf_obj(annot.get("/A"))
-                        if not action or not hasattr(action, "get"):
-                            continue
-                        if _resolve_pdf_obj(action.get("/S")) not in (None, "/URI"):
-                            continue
-                        raw_uri = _resolve_pdf_obj(action.get("/URI"))
-                        if raw_uri is None:
-                            continue
-                        if isinstance(raw_uri, bytes):
-                            raw_uri = raw_uri.decode("utf-8", errors="ignore")
-                        records.append(
-                            build_link_record(
-                                raw_uri=str(raw_uri),
-                                source="pdf_annotation",
-                                display_text=None,
-                                resume_text=resume_text,
-                            )
-                        )
-                    except Exception:
-                        continue
-            except Exception:
-                continue
+        return _pdf_records(reader, resume_text)
     finally:
         if hasattr(reader, "close"):
             try:
@@ -490,6 +455,44 @@ def extract_pdf_links(filepath: str, resume_text: str = "") -> List[Dict[str, An
             except Exception:
                 pass
 
+
+def _pdf_records(reader, resume_text):
+    records: List[Dict[str, Any]] = []
+    for page in reader.pages:
+        try:
+            annots = _resolve_pdf_obj(page.get("/Annots"))
+            if not annots or not hasattr(annots, "__iter__"):
+                continue
+
+            for annot_ref in annots:
+                try:
+                    annot = _resolve_pdf_obj(annot_ref)
+                    if not annot or not hasattr(annot, "get"):
+                        continue
+                    if _resolve_pdf_obj(annot.get("/Subtype")) != "/Link":
+                        continue
+                    action = _resolve_pdf_obj(annot.get("/A"))
+                    if not action or not hasattr(action, "get"):
+                        continue
+                    if _resolve_pdf_obj(action.get("/S")) not in (None, "/URI"):
+                        continue
+                    raw_uri = _resolve_pdf_obj(action.get("/URI"))
+                    if raw_uri is None:
+                        continue
+                    if isinstance(raw_uri, bytes):
+                        raw_uri = raw_uri.decode("utf-8", errors="ignore")
+                    records.append(
+                        build_link_record(
+                            raw_uri=str(raw_uri),
+                            source="pdf_annotation",
+                            display_text=None,
+                            resume_text=resume_text,
+                        )
+                    )
+                except Exception:
+                    continue
+        except Exception:
+            continue
     return records
 
 
@@ -590,6 +593,10 @@ def extract_docx_links(filepath: str, resume_text: str = "") -> List[Dict[str, A
     except (PackageNotFoundError, KeyError, zipfile.BadZipFile):
         raise DocxReadError("This file is not a valid DOCX document.")
 
+    return _docx_records(document, resume_text)
+
+
+def _docx_records(document, resume_text):
     records: List[Dict[str, Any]] = []
     visited_parts: Set[str] = set()
     visited_elements: Set[Any] = set()
@@ -760,3 +767,13 @@ def extract_resume_links(
         raise
 
     return _summarize_records(records)
+
+
+def links_from_document(document, resume_text, *, is_pdf):
+    """Read optional links without taking ownership of the open document."""
+    try:
+        collect = _pdf_records if is_pdf else _docx_records
+        return _summarize_records(collect(document, resume_text))
+    except Exception as exc:
+        logger.debug("Skipping optional link extraction (%s)", type(exc).__name__)
+        return empty_link_summary()
