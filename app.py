@@ -1,6 +1,3 @@
- fix/user-friendly-error-handling
-﻿import io
-
 import io
 from itertools import zip_longest
 
@@ -31,12 +28,20 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.clarity_auditor import audit_resume_clarity
 from analyzer.integrity_verifier import verify_resume_integrity
 from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
+from analyzer.embedding_cache import embedding_scope
 from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
 from analyzer.interview_generator import generate_interview_questions
 from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.learning_planner import (
+    build_learning_plan,
+    export_learning_plan_json,
+    export_learning_plan_markdown,
+)
+from analyzer.portfolio_validator import validate_portfolio
 from analyzer.skill_proficiency import estimate_skill_proficiency
 from analyzer.revision_diff import compare_resume_revisions
 from analyzer.report_generator import build_report
@@ -88,15 +93,6 @@ from analyzer.temp_manager import (
 MAX_RESUME_BYTES = 10 * 1024 * 1024
 
 
-app.register_blueprint(api_v1)
-
-
-@app.errorhandler(413)
-def handle_request_entity_too_large(error):
-    if request.path.startswith("/api/v1/"):
-        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
-    return error, 413
-
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 # The optional job description is cut to this many characters
 MAX_JOB_DESCRIPTION_LENGTH = 20000
@@ -124,6 +120,16 @@ get_temp_upload_dir(app.config["UPLOAD_FOLDER"])
 cleanup_stale_temp_files(app.config["UPLOAD_FOLDER"])
 
 
+app.register_blueprint(api_v1)
+
+
+@app.errorhandler(413)
+def handle_request_entity_too_large(error):
+    if request.path.startswith("/api/v1/"):
+        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
+    return error, 413
+
+
 @app.route("/")
 def home():
     return render_template("index.html", supported_roles=get_supported_roles())
@@ -131,6 +137,7 @@ def home():
 
 @app.route("/analyze", methods=["POST"])
 @app.route("/api/analyze", methods=["POST"])
+@embedding_scope()
 def analyze():
 
     filepath = None
@@ -303,6 +310,12 @@ def analyze():
             found_skills=found_skills,
         )
 
+        # Portfolio & Link Signal Validation (offline-safe defaults)
+        portfolio_audit = validate_portfolio(resume_text, check_reachability=False)
+
+        # Tone, Buzzword & Passive Voice Clarity Audit
+        clarity_audit = audit_resume_clarity(resume_text)
+
         # Job Description Matching
         job_match = match_resume_to_job(
             found_skills,
@@ -386,6 +399,19 @@ def analyze():
             job_description=job_description,
         )
 
+        # Multi-Week Milestone Study & Skill-Gap Learning Plan
+        raw_weeks = request.form.get("plan_weeks", "").strip()
+        plan_weeks = int(raw_weeks) if raw_weeks in ("4", "8") else None
+        learning_plan = (
+            build_learning_plan(
+                job_match.get("missing_skills", []),
+                job_description=job_description,
+                weeks=plan_weeks,
+            )
+            if job_match.get("has_job_description")
+            else None
+        )
+
         # Results for the PDF report (sent back by the Download button)
         report = {
             "score": resume_score,
@@ -406,6 +432,9 @@ def analyze():
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
+            "learning_plan": learning_plan,
+            "clarity_audit": clarity_audit,
+            "portfolio_audit": portfolio_audit,
             "skill_proficiency": skill_proficiency,
             "integrity_audit": integrity_audit,
             "duplicate_analysis": duplicate_analysis,
@@ -505,6 +534,8 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            clarity_audit=clarity_audit,
+            portfolio_audit=portfolio_audit,
             skill_proficiency=skill_proficiency,
             integrity_audit=integrity_audit,
             cover_letter=cover_letter,
@@ -523,6 +554,8 @@ def analyze():
             certifications=certifications,
             achievements=achievements,
             job_match=job_match,
+            learning_plan=learning_plan,
+            learning_plan_json=export_learning_plan_json(learning_plan) if learning_plan else "",
             job_description=job_description,
             duplicate_analysis=duplicate_analysis,
             skill_gap=skill_gap,
@@ -699,6 +732,35 @@ def download_report():
     )
 
 
+@app.route("/export-learning-plan", methods=["POST"])
+def export_learning_plan():
+    """Download the generated multi-week skill-gap learning plan as Markdown or JSON."""
+    export_format = (request.form.get("format") or "markdown").strip().lower()
+    raw_plan = request.form.get("plan_json", "")
+
+    try:
+        plan_data = json.loads(raw_plan)
+        if not isinstance(plan_data, dict):
+            raise ValueError("Plan payload must be a JSON object.")
+    except Exception:
+        return "Invalid learning plan data. Please run the analysis again.", 400
+
+    if export_format in ("json",):
+        content = export_learning_plan_json(plan_data)
+        return send_file(
+            io.BytesIO(content.encode("utf-8")),
+            mimetype="application/json",
+            as_attachment=True,
+            download_name="skill-gap-learning-plan.json",
+        )
+
+    content = export_learning_plan_markdown(plan_data)
+    return send_file(
+        io.BytesIO(content.encode("utf-8")),
+        mimetype="text/markdown; charset=utf-8",
+        as_attachment=True,
+        download_name="skill-gap-learning-plan.md",
+    )
 def _extract_optional_compare_upload(file_storage):
     """Safely extract text from an optional PDF/DOCX upload for comparison."""
     if not file_storage or not file_storage.filename:
@@ -1367,12 +1429,4 @@ if __name__ == "__main__":
         lambda: webbrowser.open_new(url)
     ).start()
 
- fix/user-friendly-error-handling
- fix/user-friendly-error-handling
-    app.run(debug=True, use_reloader=False)
-
     app.run(debug=debug_mode, use_reloader=False)
-
-
-    app.run(debug=debug_mode, use_reloader=False)
-

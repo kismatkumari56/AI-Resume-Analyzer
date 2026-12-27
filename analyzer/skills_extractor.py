@@ -28,7 +28,6 @@ from analyzer.skill_taxonomy import (
     normalize_skill,
 )
 
-SKILL_CATEGORIES = {
 # Built-in fallback skills organized by category
 DEFAULT_SKILL_CATEGORIES = {
     "Programming Languages": {
@@ -162,11 +161,11 @@ def reload_skills_dictionary() -> None:
     _SKILL_PATTERNS = _MANAGER.get_patterns()
 
 
-def extract_skills(resume_text, expand_hierarchy=False):
 def extract_skills(
     resume_text: Optional[str],
     custom_dictionary: Optional[Any] = None,
-    dictionary_path: Optional[str] = None
+    dictionary_path: Optional[str] = None,
+    expand_hierarchy: bool = False,
 ) -> List[str]:
     """Return the canonical names of the skills found in the resume text.
 
@@ -176,9 +175,18 @@ def extract_skills(
 
     Loads the dictionary dynamically during analysis to immediately reflect
     file modifications or custom dictionary specifications.
+
+    When expand_hierarchy=True, also includes parent skills from the taxonomy.
+    A boolean second positional argument retains the taxonomy API's behavior.
     """
+    if isinstance(custom_dictionary, bool):
+        expand_hierarchy = custom_dictionary
+        custom_dictionary = None
     dict_source = dictionary_path or custom_dictionary
-    return _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    found_skills = _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    if expand_hierarchy:
+        return expand_related_skills(found_skills, include_parents=True)
+    return found_skills
 
 
 def get_suggestions(found_skills):

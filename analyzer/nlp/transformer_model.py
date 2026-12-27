@@ -74,6 +74,11 @@ class SentenceTransformerModel(BaseNLPModel):
         """Returns True if SentenceTransformer is installed and weights can be loaded."""
         return self._ensure_loaded()
 
+    def generate_embeddings(self, texts):
+        if not self._ensure_loaded():
+            return [None] * len(texts)
+        return self._model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
+
     def generate_embedding(self, text: Optional[str]) -> Optional[np.ndarray]:
         """Generate a dense sentence embedding vector using SentenceTransformer."""
         if not text or not text.strip():

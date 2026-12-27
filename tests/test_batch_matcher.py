@@ -48,6 +48,22 @@ ROLE_DEVOPS = {
 
 class TestMultiRolePortfolioMatcher(unittest.TestCase):
 
+    def test_shared_embeddings_across_roles(self):
+        from tests.test_embedding_cache import Encoder
+
+        model = Encoder()
+        with patch("analyzer.batch_matcher.get_embedding_model", return_value=model), \
+                patch("analyzer.semantic_matcher.get_embedding_model", return_value=model):
+            result = compare_resume_to_roles(
+                ["Python"], [ROLE_BACKEND, ROLE_FULLSTACK, ROLE_DEVOPS],
+                resume_text="candidate", resume_sections={"summary": "backend engineer"},
+            )
+        self.assertEqual(result["total_roles_evaluated"], 3)
+        inputs = [t for batch in model.calls for t in batch]
+        for text in ("candidate", "backend engineer", "Python"):
+            self.assertEqual(inputs.count(text), 1)
+        self.assertEqual(len(inputs), len(set(inputs)))
+
     def test_empty_target_roles_returns_clean_empty_bundle(self):
         res = compare_resume_to_roles(CANDIDATE_SKILLS, [])
         self.assertFalse(res["has_roles"])

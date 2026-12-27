@@ -215,6 +215,9 @@
         {% for note in calibration.explanations %}
             <div class="suggestion" style="margin: 8px 0; font-size: 13px;">✦ {{ note }}</div>
         {% endfor %}
+    </details>
+    {% endif %}
+
     {% if improvement_areas %}
     <div style="margin-top: 20px; padding: 14px; background: var(--surface-soft); border-left: 3px solid #d97706; border-radius: 8px;">
         <strong style="font-size: 13px; color: var(--heading);">Areas for Score Improvement ({{ improvement_areas|length }})</strong>
@@ -1537,6 +1540,62 @@
     </section>
     {% endif %}
 
+    <!-- Multi-Week Skill-Gap Learning Plan -->
+    {% if learning_plan and learning_plan.has_gaps %}
+    <section class="result-card" id="learningPlanCard">
+        <div class="card-header">
+            <h2>{{ learning_plan.duration_weeks }}-Week Skill-Gap Learning Roadmap</h2>
+            <span class="badge">{{ learning_plan.total_estimated_hours }} Est. Hours</span>
+        </div>
+
+        <p class="ats-note" style="margin-bottom: 14px;">
+            {{ learning_plan.summary }}
+        </p>
+
+        <h3 class="ats-subheading">Weekly Milestones &amp; Deliverable Checkpoints</h3>
+        {% for wk in learning_plan.weeks %}
+        <details open style="margin-bottom: 12px;">
+            <summary>
+                <strong>{{ wk.theme }}</strong>
+                (~{{ wk.estimated_hours }} hrs &middot; {{ wk.mode }})
+            </summary>
+            {% if wk.skills %}
+            <div class="skill-list" style="margin: 8px 0;">
+                {% for s in wk.skills %}
+                <span class="skill-tag">{{ s.skill }} ({{ s.impact_tier }} Impact &middot; {{ s.estimated_hours }}h)</span>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <ul class="suggestions-list">
+                {% for cp in wk.checkpoints %}
+                <li>{{ cp }}</li>
+                {% endfor %}
+            </ul>
+        </details>
+        {% endfor %}
+
+        <div class="result-footer" style="margin-top: 16px;">
+            <form action="/export-learning-plan" method="post">
+                <input type="hidden" name="plan_json" value="{{ learning_plan_json }}">
+                <input type="hidden" name="format" value="markdown">
+                <button type="submit" class="hero-btn">⬇ Export Plan (.md)</button>
+            </form>
+            <form action="/export-learning-plan" method="post">
+                <input type="hidden" name="plan_json" value="{{ learning_plan_json }}">
+                <input type="hidden" name="format" value="json">
+                <button type="submit" class="hero-btn">⬇ Export Plan (.json)</button>
+    <!-- Tone, Buzzword & Clarity Audit -->
+    {% if clarity_audit %}
+    <section class="result-card" id="clarityAuditCard">
+        <div class="card-header">
+            <h2>Tone, Buzzword &amp; Clarity Audit</h2>
+            <span class="badge">{{ clarity_audit.rating }}</span>
+    <!-- Portfolio & Link Signal Audit -->
+    {% if portfolio_audit %}
+    <section class="result-card" id="portfolioAuditCard">
+        <div class="card-header">
+            <h2>Portfolio &amp; Link Signal Audit</h2>
+            <span class="badge">{{ portfolio_audit.rating }}</span>
     <!-- Temporal Skill Recency & Career Trajectory -->
     {% if skill_proficiency and skill_proficiency.skills %}
     <section class="result-card" id="skillProficiencyCard">
@@ -1557,6 +1616,27 @@
                 <strong>{{ role.title }}</strong> ({{ role.period }} &middot; {{ role.seniority_level }})
                 — {{ role.section }}
             </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
+        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
+        <ul class="suggestions-list">
+            {% for item in skill_proficiency.skills %}
+            <li>
+                <strong>{{ item.skill }}</strong>
+                — {{ item.duration_label }}
+                &middot; <em>{{ item.recency_tier }}</em>
+                &middot; {{ item.proficiency_level }}
+                {% if item.contexts %}
+                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
     <!-- Skill Substantiation & Claim Consistency Audit -->
     {% if integrity_audit %}
     <section class="result-card" id="integrityAuditCard">
@@ -1567,6 +1647,11 @@
 
         <div class="score-row">
             <div class="score-label">
+                <span>Clarity &amp; Active Voice Score</span>
+                <strong>{{ clarity_audit.clarity_score }} / 100</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ clarity_audit.clarity_score }}"></div>
                 <span>Claim Integrity Score</span>
                 <strong>{{ integrity_audit.integrity_score }} / 100</strong>
             </div>
@@ -1577,6 +1662,63 @@
 
         <div class="score-row">
             <div class="score-label">
+                <span>Link Completeness Score ({{ portfolio_audit.valid_count }} valid / {{ portfolio_audit.total_links }} total)</span>
+                <strong>{{ portfolio_audit.completeness_score }} / 100</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ portfolio_audit.completeness_score }}"></div>
+            </div>
+        </div>
+
+        <div class="skill-list" style="margin: 12px 0;">
+            <span class="skill-tag {% if clarity_audit.counts.buzzwords %}missing{% endif %}">
+                Buzzwords / Clichés: {{ clarity_audit.counts.buzzwords }}
+            </span>
+            <span class="skill-tag {% if clarity_audit.counts.passive_voice %}missing{% endif %}">
+                Passive / Weak Voice: {{ clarity_audit.counts.passive_voice }}
+            </span>
+            <span class="skill-tag {% if clarity_audit.counts.long_sentences %}missing{% endif %}">
+                Long Sentences: {{ clarity_audit.counts.long_sentences }}
+            </span>
+        </div>
+
+        {% if clarity_audit.line_suggestions %}
+        <h3 class="ats-subheading">Line-Level Clarity Suggestions ({{ clarity_audit.line_suggestions|length }})</h3>
+        <ul class="suggestions-list">
+            {% for item in clarity_audit.line_suggestions %}
+            <li>
+                <strong>Line {{ item.line_number }} [{{ item.category }} — "{{ item.matched }}"]:</strong>
+                "{{ item.original_line }}"<br>
+                <span style="color:#4a3f88;">→ {{ item.suggestion }}</span>
+            {% for cat, cnt in portfolio_audit.categories.items() %}
+            <span class="skill-tag {% if cnt == 0 %}missing{% endif %}">
+                {{ cat }}: {{ cnt }}
+            </span>
+            {% endfor %}
+        </div>
+
+        {% if portfolio_audit.links %}
+        <h3 class="ats-subheading">Extracted Links</h3>
+        <ul class="suggestions-list">
+            {% for link in portfolio_audit.links %}
+            <li>
+                <strong>[{{ link.category }}]</strong> {{ link.url }}
+                — <em>{{ link.status|upper }}</em>
+                {% if link.is_project_repo %}&middot; Project Repo Signal{% endif %}
+                {% if link.signal_notes %}&middot; {{ link.signal_notes|join(", ") }}{% endif %}
+                {% if link.issue %}<br><span style="color:#a92820;">{{ link.issue }}</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="ats-note">{{ clarity_audit.recommendations[0] }}</p>
+        {% endif %}
+    </section>
+    {% endif %}
+        <p class="ats-note">No portfolio, GitHub, LinkedIn, or docs links detected in the resume.</p>
+        {% endif %}
+    </section>
+    {% endif %}
                 <span>Skill Substantiation Rate ({{ integrity_audit.substantiation.substantiated_count }} / {{ integrity_audit.substantiation.total_claimed }} backed by projects or experience)</span>
                 <strong>{{ integrity_audit.substantiation.substantiation_rate }}%</strong>
             </div>
@@ -1631,22 +1773,6 @@
         </ul>
         {% endif %}
 
-        <h3 class="ats-subheading">Skill Experience &amp; Recency Ranking</h3>
-        <ul class="suggestions-list">
-            {% for item in skill_proficiency.skills %}
-            <li>
-                <strong>{{ item.skill }}</strong>
-                — {{ item.duration_label }}
-                &middot; <em>{{ item.recency_tier }}</em>
-                &middot; {{ item.proficiency_level }}
-                {% if item.contexts %}
-                <span style="color:#7c7794;">({{ item.contexts[0] }})</span>
-                {% endif %}
-            </li>
-            {% endfor %}
-        </ul>
-    </section>
-    {% endif %}
         {% if integrity_audit.recommendations %}
         <h3 class="ats-subheading">Integrity Recommendations</h3>
         <ul class="suggestions-list">
@@ -1709,6 +1835,10 @@
                     ⬇ Export as .MD
                 </button>
             </form>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Multi-Role Portfolio Matcher -->
     {% if multi_role_match and multi_role_match.has_roles %}
     <section class="result-card" id="multiRoleDashboard">

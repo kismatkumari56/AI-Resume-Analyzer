@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fpdf import FPDF
 
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.embedding_cache import current_cache, embedding_scope
 from analyzer.semantic_matcher import get_embedding_model
 
 MAX_TARGET_ROLES = 5
@@ -113,6 +114,7 @@ def _prepare_unique_roles(
     return prepared, duplicate_warnings
 
 
+@embedding_scope()
 def compare_resume_to_roles(
     found_skills: List[str],
     target_roles: List[Any],
@@ -151,6 +153,7 @@ def compare_resume_to_roles(
 
     skills_list = list(found_skills or [])
 
+    @embedding_scope(shared=current_cache())
     def _evaluate_single(role_item: Dict[str, str]) -> Dict[str, Any]:
         role_name = role_item["role_name"]
         jd_text = role_item["job_description"]

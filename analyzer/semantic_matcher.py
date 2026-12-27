@@ -13,7 +13,9 @@ try:
 except ImportError:
     np = None
 
+from analyzer.embedding_cache import current_cache, embedding_scope
 from analyzer.nlp.base import BaseNLPModel
+from analyzer.nlp.transformer_model import SentenceTransformerModel
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +116,6 @@ def set_embedding_model(model) -> None:
     _MODEL_LOAD_ATTEMPTED = True
     _MODEL_LOAD_ERROR = None
     try:
-        from analyzer.nlp.base import BaseNLPModel
         from analyzer.nlp.registry import set_active_nlp_model
         if isinstance(model, BaseNLPModel):
             set_active_nlp_model(model)
@@ -239,6 +240,34 @@ def generate_embedding(text: Optional[str], model=None) -> Optional[np.ndarray]:
     if active_model is None:
         return None
 
+    cache = current_cache()
+    if cache is None:
+        return _encode_one(active_model, text.strip())
+    return cache.resolve(active_model, [text.strip()], _encode)[0]
+
+
+def _prefetch(model, inputs):
+    texts = [t.strip() for t in inputs if t and t.strip()]
+    current_cache().resolve(model, texts, _encode)
+
+
+def _encode(model, texts):
+    if len(texts) > 1:
+        try:
+            if isinstance(model, SentenceTransformerModel):
+                rows = model.generate_embeddings(texts)
+            elif not isinstance(model, BaseNLPModel) and hasattr(model, "encode"):
+                rows = model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
+            else:
+                return [_encode_one(model, text) for text in texts]
+            if len(rows) == len(texts) and all(row is None or np.ndim(row) == 1 for row in rows):
+                return [None if row is None else np.asarray(row, dtype=np.float32) for row in rows]
+        except Exception:
+            logger.debug("Batch inference failed, retrying individual inputs")
+    return [_encode_one(model, text) for text in texts]
+
+
+def _encode_one(active_model, text):
     try:
         if isinstance(active_model, BaseNLPModel):
             return active_model.generate_embedding(text.strip())
@@ -251,10 +280,11 @@ def generate_embedding(text: Optional[str], model=None) -> Optional[np.ndarray]:
             return np.asarray(embedding, dtype=np.float32)
         return None
     except Exception as exc:
-        logger.warning("Error generating embedding for text: %s", exc)
+        logger.warning("Embedding failed (%s)", type(exc).__name__)
         return None
 
 
+@embedding_scope()
 def calculate_text_similarity(
     text1: Optional[str],
     text2: Optional[str],
@@ -278,18 +308,19 @@ def calculate_text_similarity(
         return None
 
     try:
-        if isinstance(active_model, BaseNLPModel):
+        if isinstance(active_model, BaseNLPModel) and not isinstance(active_model, SentenceTransformerModel):
             return active_model.compute_similarity(text1, text2)
         emb1 = generate_embedding(text1, model=active_model)
         emb2 = generate_embedding(text2, model=active_model)
         if emb1 is None or emb2 is None:
-            return None
+            return 0.0 if isinstance(active_model, SentenceTransformerModel) else None
         return compute_cosine_similarity(emb1, emb2)
     except Exception as exc:
         logger.warning("Error calculating text similarity: %s", exc)
         return None
 
 
+@embedding_scope()
 def calculate_section_similarities(
     resume_sections: Optional[Dict[str, str]],
     job_description: Optional[str],
@@ -335,6 +366,7 @@ def calculate_section_similarities(
         return {}
 
 
+@embedding_scope()
 def identify_semantically_related_skills(
     unmatched_skills: List[str],
     candidate_skills: List[str],
@@ -410,6 +442,7 @@ def identify_semantically_related_skills(
         return []
 
 
+@embedding_scope()
 def calculate_semantic_job_match(
     resume_text: Optional[str],
     job_description: Optional[str],
@@ -469,6 +502,14 @@ def calculate_semantic_job_match(
             text_to_compare = "\n".join(
                 content for content in resume_sections.values() if content.strip()
             ).strip()
+
+        inputs = [text_to_compare, job_description]
+        if resume_sections:
+            inputs.extend(resume_sections.get(key) for key, _ in RELEVANT_SECTIONS)
+        if missing_skills and resume_skills:
+            inputs.extend(resume_skills)
+            inputs.extend(missing_skills)
+        _prefetch(active_model, inputs)
 
         if text_to_compare:
             sim_raw = calculate_text_similarity(
