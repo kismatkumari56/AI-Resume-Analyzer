@@ -34,6 +34,65 @@ class TestAppPipelineIntegration(unittest.TestCase):
         self.addCleanup(config.stop)
         self.client = app.test_client()
 
+    def analyze_sample(self, route="/api/analyze", **fields):
+        return self.client.post(route, data={
+            "resume": (io.BytesIO(make_sample_docx_bytes()), "sample.docx"), **fields,
+        })
+
+    def test_interview_failure_keeps_html_and_download(self):
+        with patch("app.generate_interview_questions", side_effect=RuntimeError("private")):
+            response = self.analyze_sample("/analyze")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Interview preparation is unavailable", response.data)
+        self.assertIn(b"Overall Resume Score", response.data)
+        self.assertIn(b'name="report"', response.data)
+        self.assertNotIn(b"private", response.data)
+
+    def test_multiple_failures_keep_other_results(self):
+        with patch("app.check_timeline_consistency", side_effect=RuntimeError("private")), \
+                patch("app.detect_certifications", side_effect=ValueError("private")):
+            response = self.analyze_sample()
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["status"], "partial")
+        self.assertEqual({w["analyzer"] for w in payload["warnings"]}, {"timeline", "certifications"})
+        for name in ("timeline", "certifications"):
+            self.assertIsNone(payload[name])
+            self.assertEqual(payload["analyzer_status"][name], "failed")
+        self.assertIsNotNone(payload["readability"])
+        self.assertIn("Python", payload["skills"])
+        self.assertEqual(payload["report"]["warnings"], payload["warnings"])
+        self.assertNotIn(b"private", response.data)
+        download = self.client.post("/api/download-txt-report", json={"report": payload["report"]})
+        self.assertEqual(download.status_code, 200)
+        self.assertIn(b"UNAVAILABLE SECTIONS", download.data)
+        self.assertIn(b"Python", download.data)
+
+    def test_skill_gap_dependency_skips_only_seniority(self):
+        with patch("app.analyze_skill_gap", side_effect=RuntimeError()), \
+                patch("app.analyze_career_seniority") as seniority:
+            payload = self.analyze_sample().get_json()
+        seniority.assert_not_called()
+        self.assertEqual(payload["analyzer_status"]["seniority_analysis"], "skipped")
+        self.assertIsNone(payload["seniority_analysis"])
+        self.assertTrue(payload["roadmap"]["phases"])
+
+    def test_semantic_failure_preserves_keyword_match(self):
+        with patch("analyzer.job_matcher.calculate_semantic_job_match",
+                   side_effect=RuntimeError("private")):
+            response = self.analyze_sample(job_description="Python and SQL developer")
+        payload = response.get_json()
+        self.assertEqual(payload["analyzer_status"]["semantic_matching"], "failed")
+        self.assertTrue(payload["job_match"]["matching_skills"])
+        self.assertNotIn(b"private", response.data)
+
+    def test_roadmap_storage_failure_keeps_read_only_plan(self):
+        with patch("app.save_new_roadmap", side_effect=RuntimeError()):
+            response = self.analyze_sample("/analyze")
+        self.assertIn(b"Saving roadmap progress is unavailable", response.data)
+        self.assertIn(b"3-Phase Action Plan", response.data)
+        self.assertNotIn(b"Open Full View", response.data)
+
     def test_roadmap_incorporates_selected_target_role_and_skill_gap(self):
         """Skill gap & target role must propagate into generated improvement roadmap."""
         resp = self.client.post(
@@ -65,6 +124,8 @@ class TestAppPipelineIntegration(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         payload = resp.get_json()
+        self.assertEqual(payload["warnings"], [])
+        self.assertEqual(payload["analyzer_status"]["score"], "success")
         for key in (
             "section_quality",
             "project_analysis",
