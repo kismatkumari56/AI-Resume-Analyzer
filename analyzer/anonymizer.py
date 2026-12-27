@@ -240,6 +240,8 @@ def anonymize_resume(
     resume_text: Optional[str],
     resume_sections: Optional[Dict[str, str]] = None,
     found_skills: Optional[List[str]] = None,
+    *,
+    raw_skills: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Sanitize a resume by redacting PII and demographic bias markers.
 
@@ -258,7 +260,9 @@ def anonymize_resume(
         }
 
     sections = resume_sections if resume_sections is not None else extract_sections(raw)
-    original_skills = list(found_skills) if found_skills is not None else extract_skills(raw)
+    if raw_skills is None and found_skills is None:
+        raw_skills = extract_skills(raw)
+    original_skills = list(found_skills) if found_skills is not None else raw_skills
 
     sanitized = raw
     redaction_counts: Dict[str, int] = {
@@ -340,16 +344,22 @@ def anonymize_resume(
     # 6. Verify integrity of technical skills on the sanitized output
     # Exclude tokens derived purely from redacted email/social URLs (e.g. github.com/user -> GitHub)
     text_without_contact_urls = SOCIAL_LINK_RE.sub(" ", EMAIL_RE.sub(" ", raw))
-    baseline_skills = extract_skills(text_without_contact_urls)
-    if found_skills is not None:
+    baseline_skills = (original_skills if text_without_contact_urls == raw
+                       else extract_skills(text_without_contact_urls))
+    if found_skills is not None and text_without_contact_urls != raw:
         # Preserve any caller-supplied skills except those appearing solely inside redacted contact URLs
         baseline_set = set(baseline_skills)
-        url_only_skills = set(extract_skills(raw)) - baseline_set
+        url_only_skills = set(raw_skills if raw_skills is not None else extract_skills(raw)) - baseline_set
         expected_skills = [s for s in original_skills if s not in url_only_skills]
     else:
         expected_skills = baseline_skills
 
-    preserved_skills = extract_skills(sanitized)
+    if sanitized == raw and raw_skills is not None:
+        preserved_skills = raw_skills
+    elif sanitized == text_without_contact_urls and text_without_contact_urls != raw:
+        preserved_skills = baseline_skills
+    else:
+        preserved_skills = extract_skills(sanitized)
     missing_after_redaction = [s for s in expected_skills if s not in preserved_skills]
     skills_intact = len(missing_after_redaction) == 0
     total_redactions = sum(redaction_counts.values())
