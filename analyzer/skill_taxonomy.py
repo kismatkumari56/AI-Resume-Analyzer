@@ -127,6 +127,18 @@ SKILL_GRAPH: Dict[str, Dict[str, Any]] = {
         "parents": [],
         "related": ["HTML", "Bootstrap", "Tailwind CSS"],
     },
+    "React Native": {
+        "domain": "Mobile Development",
+        "aliases": [],
+        "parents": [],
+        "related": ["React", "JavaScript", "Flutter"],
+    },
+    "Flutter": {
+        "domain": "Mobile Development",
+        "aliases": [],
+        "parents": [],
+        "related": ["React Native", "Kotlin", "Swift"],
+    },
     "React": {
         "domain": "Web Development",
         "aliases": ["react.js", "reactjs", "react js"],
@@ -286,6 +298,18 @@ SKILL_GRAPH: Dict[str, Dict[str, Any]] = {
         "aliases": [],
         "parents": ["GCP"],
         "related": ["GCP", "AWS"],
+    },
+    "Firebase": {
+        "domain": "Cloud & DevOps",
+        "aliases": [],
+        "parents": [],
+        "related": ["Google Cloud"],
+    },
+    "Jenkins": {
+        "domain": "Cloud & DevOps",
+        "aliases": [],
+        "parents": ["CI/CD"],
+        "related": ["Docker", "GitLab"],
     },
     "Docker": {
         "domain": "Cloud & DevOps",

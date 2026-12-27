@@ -138,6 +138,14 @@ def normalize_heading(line: str) -> Optional[str]:
     return None
 
 
+class DetectedSections(dict):
+    """Keep first heading offsets without adding keys to the exported section map."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.heading_spans: Dict[str, Tuple[int, int]] = {}
+
+
 def extract_sections(text: Optional[str]) -> Dict[str, str]:
     """Extract and organize resume text into categorized sections.
 
@@ -147,26 +155,27 @@ def extract_sections(text: Optional[str]) -> Dict[str, str]:
 
     If a heading is repeated in the text, its contents are appended rather than overwritten.
     """
-    # Initialize all standard sections plus 'header' with empty strings
-    sections: Dict[str, str] = {key: "" for key, _ in STANDARD_SECTIONS}
+    sections = DetectedSections((key, "") for key, _ in STANDARD_SECTIONS)
     sections["header"] = ""
 
     if not text or not text.strip():
         return sections
-
-    lines = text.splitlines()
 
     # Temporary collector for section lines: key -> list of line strings
     collected_lines: Dict[str, List[str]] = {k: [] for k in sections.keys()}
 
     current_section = "header"
 
-    for line in lines:
+    offset = 0
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029")
         matched_section = normalize_heading(line)
         if matched_section:
             current_section = matched_section
+            sections.heading_spans.setdefault(matched_section, (offset, offset + len(line)))
         else:
             collected_lines[current_section].append(line)
+        offset += len(raw_line)
 
     # Format each section: join lines and strip leading/trailing whitespace
     for key in sections:

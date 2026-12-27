@@ -9,6 +9,7 @@ transparent explanations and improvement suggestions for each category.
 import re
 from typing import Dict, List, Optional, Any
 
+from analyzer.section_detector import DetectedSections, extract_sections
 from analyzer.skills_extractor import get_skill_dictionary_manager
 
 # Maximum points allocated to each category (total = 100)
@@ -25,11 +26,11 @@ CATEGORY_MAX_SCORES: Dict[str, int] = {
 # Explicitly documented scoring formula for each category
 CATEGORY_FORMULAS: Dict[str, str] = {
     "Contact Information": "Email address (5 pts) + Phone number (5 pts) = 10 pts max.",
-    "Professional Summary": "Presence of professional summary or career objective heading/statement = 10 pts max.",
+    "Professional Summary": "A populated professional summary or career objective section earns 10 pts.",
     "Technical Skills": "2 pts per unique detected technical skill, capped at 20 pts max (10 skills for full credit).",
-    "Education": "Presence of education section, university, or degree credentials = 15 pts max.",
-    "Experience": "Presence of professional experience, work history, or internship keywords = 15 pts max.",
-    "Projects": "Presence of projects section, project work, or code repositories = 20 pts max.",
+    "Education": "A populated education section earns 15 pts.",
+    "Experience": "A populated experience or internship section earns 15 pts.",
+    "Projects": "A populated projects section earns 20 pts.",
     "Readability": "Substantial content (>= 100 words, 5 pts) + standard section structure (>= 3 headings, 5 pts) = 10 pts max.",
 }
 
@@ -46,12 +47,16 @@ def calculate_resume_score(
     extracted_links: Optional[Dict[str, Any]] = None,
     *,
     include_spans: bool = False,
+    found_skills: Optional[list[str]] = None,
+    resume_sections: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Calculate an explainable resume score with multi-category breakdown.
 
     Args:
         text: Plain text extracted from candidate's resume.
         extracted_links: Optional structured link summary from link_extractor.
+        found_skills: Precomputed canonical skills, including translated matches.
+        resume_sections: Precomputed output of extract_sections, if available.
         include_spans: Attach text offsets to relevant category details.
 
     Returns:
@@ -69,7 +74,8 @@ def calculate_resume_score(
     if not text:
         text = ""
 
-    text_lower = text.lower()
+    sections = extract_sections(text) if resume_sections is None else resume_sections
+    populated = {key for key, value in sections.items() if isinstance(value, str) and value.strip()}
     score = 0
     breakdown: Dict[str, int] = {}
     category_details: Dict[str, Dict[str, Any]] = {}
@@ -148,30 +154,17 @@ def calculate_resume_score(
         })
 
     # 2. Professional Summary (10 Marks)
-    summary_keywords = [
-        "professional summary",
-        "career objective",
-        "profile summary",
-        "about me",
-        "summary",
-        "objective",
-    ]
-
-    matched_summary_keyword = next(
-        (kw for kw in summary_keywords if kw in text_lower),
-        None
-    )
-    summary_score = 10 if matched_summary_keyword else 0
+    summary_score = 10 if "summary" in populated or "objective" in populated else 0
 
     breakdown["Professional Summary"] = summary_score
     score += summary_score
 
     if summary_score == 10:
-        summary_explanation = f"Detected professional summary or career objective section ('{matched_summary_keyword}'), earning full credit (+10/10)."
+        summary_explanation = "Detected a populated professional summary or career objective section (+10/10)."
         summary_improvement = None
         summary_status = "full"
     else:
-        summary_explanation = "No professional summary or career objective section was detected (0/10)."
+        summary_explanation = "No populated professional summary or career objective section detected (0/10)."
         summary_improvement = "Add a concise 2-3 sentence professional summary at the top outlining your background and career goals."
         summary_status = "missing"
 
@@ -199,10 +192,13 @@ def calculate_resume_score(
         for cat, skills in skill_manager.get_categories().items()
         if cat.lower() != "soft skills"
     }
-    detected_skills = skill_manager.extract_skills(
-        text,
-        custom_dictionary=tech_categories if tech_categories else None,
-    )
+    if found_skills is None:
+        detected_skills = skill_manager.extract_skills(
+            text, custom_dictionary=tech_categories or None,
+        )
+    else:
+        technical = {skill for category in tech_categories.values() for skill in category}
+        detected_skills = [skill for skill in dict.fromkeys(found_skills) if skill in technical]
 
     skills_score = min(len(detected_skills) * 2, 20)
 
@@ -238,32 +234,17 @@ def calculate_resume_score(
         })
 
     # 4. Education (15 Marks)
-    education_keywords = [
-        "education",
-        "b.tech",
-        "bachelor",
-        "degree",
-        "university",
-        "college",
-        "master",
-        "phd",
-    ]
-
-    matched_education_keyword = next(
-        (kw for kw in education_keywords if kw in text_lower),
-        None
-    )
-    education_score = 15 if matched_education_keyword else 0
+    education_score = 15 if "education" in populated else 0
 
     breakdown["Education"] = education_score
     score += education_score
 
     if education_score == 15:
-        education_explanation = f"Detected academic credentials or education section ('{matched_education_keyword}'), earning full credit (+15/15)."
+        education_explanation = "Detected a populated education section (+15/15)."
         education_improvement = None
         education_status = "full"
     else:
-        education_explanation = "No education section or academic degree credentials detected (0/15)."
+        education_explanation = "No populated education section detected (0/15)."
         education_improvement = "Include an Education section with your degree, university name, and graduation year."
         education_status = "missing"
 
@@ -283,29 +264,17 @@ def calculate_resume_score(
         })
 
     # 5. Experience (15 Marks)
-    experience_keywords = [
-        "experience",
-        "internship",
-        "intern",
-        "work history",
-        "employment",
-    ]
-
-    matched_experience_keyword = next(
-        (kw for kw in experience_keywords if kw in text_lower),
-        None
-    )
-    experience_score = 15 if matched_experience_keyword else 0
+    experience_score = 15 if "experience" in populated or "internships" in populated else 0
 
     breakdown["Experience"] = experience_score
     score += experience_score
 
     if experience_score == 15:
-        experience_explanation = f"Detected work experience or internship section ('{matched_experience_keyword}'), earning full credit (+15/15)."
+        experience_explanation = "Detected a populated experience or internship section (+15/15)."
         experience_improvement = None
         experience_status = "full"
     else:
-        experience_explanation = "No work experience or internship history detected (0/15)."
+        experience_explanation = "No populated experience or internship section detected (0/15)."
         experience_improvement = "Add a Work Experience section detailing your previous professional roles, internships, and key contributions."
         experience_status = "missing"
 
@@ -325,28 +294,17 @@ def calculate_resume_score(
         })
 
     # 6. Projects (20 Marks)
-    project_keywords = [
-        "projects",
-        "project",
-        "github repository",
-        "portfolio",
-    ]
-
-    matched_project_keyword = next(
-        (kw for kw in project_keywords if kw in text_lower),
-        None
-    )
-    project_score = 20 if matched_project_keyword else 0
+    project_score = 20 if "projects" in populated else 0
 
     breakdown["Projects"] = project_score
     score += project_score
 
     if project_score == 20:
-        project_explanation = f"Detected technical projects or code repository references ('{matched_project_keyword}'), earning full credit (+20/20)."
+        project_explanation = "Detected a populated projects section (+20/20)."
         project_improvement = None
         project_status = "full"
     else:
-        project_explanation = "No technical projects or project section detected (0/20)."
+        project_explanation = "No populated projects section detected (0/20)."
         project_improvement = "Add a Projects section showcasing 2-3 technical projects with tech stacks and links to GitHub or live demos."
         project_status = "missing"
 
@@ -373,15 +331,11 @@ def calculate_resume_score(
     if word_count >= 100:
         readability_score += 5
 
-    headings = [
-        "education",
-        "skills",
-        "projects",
-        "experience",
-        "summary",
-    ]
-
-    heading_count = sum(1 for heading in headings if heading in text_lower)
+    structure_keys = {
+        "education", "skills", "projects", "experience", "summary", "objective", "internships"
+    }
+    heading_spans = sections.heading_spans if isinstance(sections, DetectedSections) else {}
+    heading_count = len(structure_keys.intersection(populated.union(heading_spans)))
 
     if heading_count >= 3:
         readability_score += 5
@@ -426,9 +380,7 @@ def calculate_resume_score(
             match.span() for match in (email_match, phone_match) if match
         ]
         category_details["Readability"]["text_spans"] = [
-            match.span()
-            for heading in headings
-            if (match := re.search(heading, text, re.IGNORECASE))
+            span for key, span in heading_spans.items() if key in structure_keys
         ]
 
     # Overall explanation
