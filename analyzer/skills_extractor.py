@@ -31,13 +31,13 @@ from analyzer.skill_taxonomy import (
 # Built-in fallback skills organized by category
 DEFAULT_SKILL_CATEGORIES = {
     "Programming Languages": {
-        "Python": ["python3"],
+        "Python": ["python3", "py"],
         "Java": [],
         "C++": ["cpp"],
         "C": ["c programming", "c language"],
         "C#": ["csharp", "c sharp"],
         "JavaScript": ["js", "ecmascript", "es6"],
-        "TypeScript": [],
+        "TypeScript": ["ts"],
         "Go": ["golang"],
         "Rust": [],
         "PHP": [],
