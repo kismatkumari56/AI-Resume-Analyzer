@@ -1,3 +1,4 @@
+import uuid
 import io
 from itertools import zip_longest
 
@@ -8,7 +9,9 @@ import sqlite3
 import threading
 import webbrowser
 
-from flask import Flask, jsonify, render_template, request, send_file
+from itsdangerous import BadData, URLSafeTimedSerializer
+
+from analyzer.score_simulator import LABELS, InvalidEdit, simulate, snapshot
 from werkzeug.utils import secure_filename
 from docx.opc.exceptions import PackageNotFoundError
 from flask import (
@@ -133,6 +136,27 @@ def handle_request_entity_too_large(error):
 @app.route("/")
 def home():
     return render_template("index.html", supported_roles=get_supported_roles())
+
+
+def simulation_signer():
+    return URLSafeTimedSerializer(app.secret_key, salt="score-preview:" + session["simulation_owner"])
+
+
+@app.post("/api/simulate")
+def preview_score():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"token", "edits"} or not isinstance(payload["token"], str):
+        return jsonify(error="Provide an analysis token and section edits."), 400
+    if not session.get("simulation_owner"):
+        return jsonify(error="Open the analysis in its original session."), 403
+    try:
+        baseline = simulation_signer().loads(payload["token"], max_age=3600)
+    except BadData:
+        return jsonify(error="Preview unavailable or expired. Analyze the resume again."), 403
+    try:
+        return jsonify(simulate(baseline, payload["edits"]))
+    except InvalidEdit as error:
+        return jsonify(error=str(error)), 400
 
 
 @app.route("/analyze", methods=["POST"])
@@ -482,10 +506,19 @@ def analyze():
                 print("SEMANTIC SIMILARITY:", job_match.get("semantic_match_percentage"))
         print("=====================================\n")
 
+        session.setdefault("simulation_owner", secrets.token_urlsafe(24))
+        baseline = snapshot(resume_text, extracted_links or {}, job_description, score_data, job_match)
+        simulation = {
+            "token": simulation_signer().dumps(baseline),
+            "original": baseline["original"],
+            "sections": {k: resume_sections.get(k, "") for k in LABELS},
+            "labels": LABELS,
+        }
         # API JSON response for API clients
         if wants_json_response(request):
             return jsonify({
                 "status": "success",
+                "simulation": simulation,
                 "score": resume_score,
                 "score_breakdown": score_breakdown,
                 "skills": found_skills,
@@ -501,7 +534,6 @@ def analyze():
                 "readability": readability_analysis,
                 "timeline": timeline_analysis,
                 "impact_analysis": impact_analysis,
-            "impact_analysis": impact_analysis,
                 "certifications": certifications,
                 "achievements": achievements,
                 "duplicate_analysis": duplicate_analysis,
@@ -518,6 +550,7 @@ def analyze():
         # Display Results
         return render_template(
             "result.html",
+            simulation=simulation,
             found_skills=found_skills,
             suggestions=suggestions,
             skill_count=len(found_skills),
@@ -977,6 +1010,8 @@ def handle_method_not_allowed(error):
 
 @app.errorhandler(413)
 def handle_payload_too_large(error):
+    if request.path.startswith("/api/v1/"):
+        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
     if request.endpoint == "compare":
         return render_template(
             "compare.html",

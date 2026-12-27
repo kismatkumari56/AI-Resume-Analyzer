@@ -133,6 +133,10 @@
     </section>
     
 
+{% if simulation %}
+    {% include "_score_simulator.html" %}
+{% endif %}
+
 <!-- Score Breakdown -->
 <section class="result-card">
 
@@ -1584,18 +1588,11 @@
                 <input type="hidden" name="plan_json" value="{{ learning_plan_json }}">
                 <input type="hidden" name="format" value="json">
                 <button type="submit" class="hero-btn">⬇ Export Plan (.json)</button>
-    <!-- Tone, Buzzword & Clarity Audit -->
-    {% if clarity_audit %}
-    <section class="result-card" id="clarityAuditCard">
-        <div class="card-header">
-            <h2>Tone, Buzzword &amp; Clarity Audit</h2>
-            <span class="badge">{{ clarity_audit.rating }}</span>
-    <!-- Portfolio & Link Signal Audit -->
-    {% if portfolio_audit %}
-    <section class="result-card" id="portfolioAuditCard">
-        <div class="card-header">
-            <h2>Portfolio &amp; Link Signal Audit</h2>
-            <span class="badge">{{ portfolio_audit.rating }}</span>
+            </form>
+        </div>
+    </section>
+    {% endif %}
+
     <!-- Temporal Skill Recency & Career Trajectory -->
     {% if skill_proficiency and skill_proficiency.skills %}
     <section class="result-card" id="skillProficiencyCard">
@@ -1637,14 +1634,13 @@
     </section>
     {% endif %}
 
-    <!-- Skill Substantiation & Claim Consistency Audit -->
-    {% if integrity_audit %}
-    <section class="result-card" id="integrityAuditCard">
+    <!-- Tone, Buzzword & Clarity Audit -->
+    {% if clarity_audit %}
+    <section class="result-card" id="clarityAuditCard">
         <div class="card-header">
-            <h2>Skill Substantiation &amp; Claim Integrity</h2>
-            <span class="badge">{{ integrity_audit.integrity_status }}</span>
+            <h2>Tone, Buzzword &amp; Clarity Audit</h2>
+            <span class="badge">{{ clarity_audit.rating }}</span>
         </div>
-
         <div class="score-row">
             <div class="score-label">
                 <span>Clarity &amp; Active Voice Score</span>
@@ -1652,24 +1648,8 @@
             </div>
             <div class="progress-track">
                 <div class="progress-fill" data-width="{{ clarity_audit.clarity_score }}"></div>
-                <span>Claim Integrity Score</span>
-                <strong>{{ integrity_audit.integrity_score }} / 100</strong>
-            </div>
-            <div class="progress-track">
-                <div class="progress-fill" data-width="{{ integrity_audit.integrity_score }}"></div>
             </div>
         </div>
-
-        <div class="score-row">
-            <div class="score-label">
-                <span>Link Completeness Score ({{ portfolio_audit.valid_count }} valid / {{ portfolio_audit.total_links }} total)</span>
-                <strong>{{ portfolio_audit.completeness_score }} / 100</strong>
-            </div>
-            <div class="progress-track">
-                <div class="progress-fill" data-width="{{ portfolio_audit.completeness_score }}"></div>
-            </div>
-        </div>
-
         <div class="skill-list" style="margin: 12px 0;">
             <span class="skill-tag {% if clarity_audit.counts.buzzwords %}missing{% endif %}">
                 Buzzwords / Clichés: {{ clarity_audit.counts.buzzwords }}
@@ -1690,6 +1670,33 @@
                 <strong>Line {{ item.line_number }} [{{ item.category }} — "{{ item.matched }}"]:</strong>
                 "{{ item.original_line }}"<br>
                 <span style="color:#4a3f88;">→ {{ item.suggestion }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="ats-note">{{ clarity_audit.recommendations[0] }}</p>
+        {% endif %}
+    </section>
+    {% endif %}
+    <!-- Portfolio & Link Signal Audit -->
+    {% if portfolio_audit %}
+    <section class="result-card" id="portfolioAuditCard">
+        <div class="card-header">
+            <h2>Portfolio &amp; Link Signal Audit</h2>
+            <span class="badge">{{ portfolio_audit.rating }}</span>
+        </div>
+
+        <div class="score-row">
+            <div class="score-label">
+                <span>Link Completeness Score ({{ portfolio_audit.valid_count }} valid / {{ portfolio_audit.total_links }} total)</span>
+                <strong>{{ portfolio_audit.completeness_score }} / 100</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ portfolio_audit.completeness_score }}"></div>
+            </div>
+        </div>
+
+        <div class="skill-list" style="margin: 12px 0;">
             {% for cat, cnt in portfolio_audit.categories.items() %}
             <span class="skill-tag {% if cnt == 0 %}missing{% endif %}">
                 {{ cat }}: {{ cnt }}
@@ -1711,14 +1718,30 @@
             {% endfor %}
         </ul>
         {% else %}
-        <p class="ats-note">{{ clarity_audit.recommendations[0] }}</p>
-        {% endif %}
-    </section>
-    {% endif %}
         <p class="ats-note">No portfolio, GitHub, LinkedIn, or docs links detected in the resume.</p>
         {% endif %}
     </section>
     {% endif %}
+
+    <!-- Skill Substantiation & Claim Consistency Audit -->
+    {% if integrity_audit %}
+    <section class="result-card" id="integrityAuditCard">
+        <div class="card-header">
+            <h2>Skill Substantiation &amp; Claim Integrity</h2>
+            <span class="badge">{{ integrity_audit.integrity_status }}</span>
+        </div>
+
+        <div class="score-row">
+            <div class="score-label">
+                <span>Claim Integrity Score</span>
+                <strong>{{ integrity_audit.integrity_score }} / 100</strong>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" data-width="{{ integrity_audit.integrity_score }}"></div>
+            </div>
+        </div>
+        <div class="score-row">
+            <div class="score-label">
                 <span>Skill Substantiation Rate ({{ integrity_audit.substantiation.substantiated_count }} / {{ integrity_audit.substantiation.total_claimed }} backed by projects or experience)</span>
                 <strong>{{ integrity_audit.substantiation.substantiation_rate }}%</strong>
             </div>
