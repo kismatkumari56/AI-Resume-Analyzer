@@ -214,7 +214,7 @@ class TestBackendInputValidation(unittest.TestCase):
 
     def test_unhandled_server_exception_masks_internal_details(self):
         """Internal 500 exceptions do not expose tracebacks, code lines, or system paths."""
-        with patch("app.extract_sections", side_effect=ZeroDivisionError("Secret internal math fail in /var/sys/core.py")):
+        with patch("analyzer.analysis_pipeline.calculate_resume_score", side_effect=ZeroDivisionError("Secret internal math fail in /var/sys/core.py")):
             # Form response
             response = self.client.post(
                 "/analyze",

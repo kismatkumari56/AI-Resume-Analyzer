@@ -17,8 +17,8 @@ The main function is analyze_keywords(). Everything else is a helper.
 import re
 from collections import Counter
 
-from analyzer.skills_extractor import SKILLS
-
+from analyzer.skill_dictionary import iter_skill_mentions
+from analyzer.skills_extractor import get_skill_dictionary_manager
 
 # ------------------------------------------------------------------
 # Settings you can tune
@@ -35,16 +35,6 @@ MAX_JOB_KEYWORDS = 20         # how many keywords to take from the job text
 # ------------------------------------------------------------------
 # Word lists
 # ------------------------------------------------------------------
-
-# Extra keywords that often appear in job descriptions but are not in the
-# SKILLS list of skills_extractor.py. Add more here to improve matching.
-EXTRA_KEYWORDS = [
-    "TypeScript", "Angular", "Vue", "Express.js", "FastAPI", "Spring Boot",
-    "PostgreSQL", "Redis", "GraphQL", "Docker", "Kubernetes", "AWS", "Azure",
-    "Linux", "Agile", "Scrum", "CI/CD", "Jenkins", "Firebase", "Bootstrap",
-    "Tailwind CSS", "Scikit-learn", "OpenCV", "Matplotlib", "Power BI",
-    "Tableau", "Leadership", "Teamwork",
-]
 
 # Everyday English words that are never useful keywords.
 STOP_WORDS = {
@@ -112,35 +102,6 @@ def _stem(word):
 FILLER_STEMS = {_stem(word) for word in FILLER_WORDS}
 
 
-def _keyword_pattern(keyword):
-    """Build a regex that finds a keyword as a whole word only.
-
-    "Java" must not match inside "JavaScript", and "C" must not match the
-    C in "C++". That is why letters, + and # are not allowed on either side.
-    """
-    return re.compile(
-        r"(?<![\w+#.])" + re.escape(keyword.lower()) + r"(?![\w+#])"
-    )
-
-
-def _build_known_patterns():
-    """Make (name, pattern) pairs for every known keyword, longest first.
-
-    Longest first means "Tailwind CSS" is counted before "CSS", so the
-    shorter keyword is not counted twice.
-    """
-    names = {}
-    for name in SKILLS + EXTRA_KEYWORDS:
-        names.setdefault(name.lower(), name)
-
-    ordered = sorted(names.items(), key=lambda item: len(item[0]), reverse=True)
-
-    return [(name, _keyword_pattern(key)) for key, name in ordered]
-
-
-KNOWN_PATTERNS = _build_known_patterns()
-
-
 def _clean(text):
     """Lowercase the text and remove emails and links (they are not keywords)."""
     text = text.lower()
@@ -162,21 +123,14 @@ def _count_all(text):
 
     entries = {}
 
-    # Step A: known skills. After counting a skill we blank it out, so a
-    # shorter skill inside it is not counted again, and its words are not
-    # counted as normal words in step B.
-    remaining = cleaned
-
-    for name, pattern in KNOWN_PATTERNS:
-        found = len(pattern.findall(remaining))
-
-        if found:
-            entries[("skill", name.lower())] = {
-                "keyword": name,
-                "count": found,
-                "is_skill": True,
-            }
-            remaining = pattern.sub(" ", remaining)
+    remaining = list(cleaned)
+    for start, end, name in iter_skill_mentions(cleaned, get_skill_dictionary_manager().get_patterns()):
+        entry = entries.setdefault(
+            ("skill", name.lower()), {"keyword": name, "count": 0, "is_skill": True}
+        )
+        entry["count"] += 1
+        remaining[start:end] = " " * (end - start)
+    remaining = "".join(remaining)
 
     # Step B: normal words (grouped by their stem)
     counts = Counter()
@@ -308,7 +262,8 @@ def extract_section_keywords(resume_sections, wanted_job_keywords=None):
     if not resume_sections:
         return {}, []
 
-    wanted_lower = {k.lower() for k in wanted_job_keywords} if wanted_job_keywords else set()
+    resolve = get_skill_dictionary_manager().resolver()
+    wanted_lower = {resolve(k).lower() for k in wanted_job_keywords or []}
 
     distribution = {}
     section_results = {}

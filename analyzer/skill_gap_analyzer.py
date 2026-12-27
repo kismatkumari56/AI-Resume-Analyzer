@@ -5,94 +5,12 @@ compares candidate resume skills against role requirements, categorizes skills
 into matching and missing sets, and generates prioritized learning recommendations.
 """
 
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
-# Mapping of common alias variations to canonical skill names
-SKILL_ALIASES: Dict[str, str] = {
-    "js": "JavaScript",
-    "javascript": "JavaScript",
-    "ts": "TypeScript",
-    "typescript": "TypeScript",
-    "py": "Python",
-    "python": "Python",
-    "python3": "Python",
-    "react.js": "React",
-    "reactjs": "React",
-    "react js": "React",
-    "nextjs": "Next.js",
-    "next.js": "Next.js",
-    "vue.js": "Vue",
-    "vuejs": "Vue",
-    "node": "Node.js",
-    "nodejs": "Node.js",
-    "node.js": "Node.js",
-    "golang": "Go",
-    "go": "Go",
-    "postgres": "PostgreSQL",
-    "postgresql": "PostgreSQL",
-    "postgre sql": "PostgreSQL",
-    "mongo": "MongoDB",
-    "mongodb": "MongoDB",
-    "k8s": "Kubernetes",
-    "kubernetes": "Kubernetes",
-    "amazon web services": "AWS",
-    "aws": "AWS",
-    "google cloud": "GCP",
-    "google cloud platform": "GCP",
-    "gcp": "GCP",
-    "azure": "Azure",
-    "ml": "Machine Learning",
-    "machine learning": "Machine Learning",
-    "dl": "Deep Learning",
-    "deep learning": "Deep Learning",
-    "nlp": "NLP",
-    "natural language processing": "NLP",
-    "rest": "REST API",
-    "rest api": "REST API",
-    "restful api": "REST API",
-    "restful apis": "REST API",
-    "ci/cd": "CI/CD",
-    "cicd": "CI/CD",
-    "github actions": "CI/CD",
-    "jenkins": "CI/CD",
-    "docker": "Docker",
-    "git": "Git",
-    "github": "Git",
-    "sql": "SQL",
-    "mysql": "MySQL",
-    "pandas": "Pandas",
-    "numpy": "NumPy",
-    "pytorch": "PyTorch",
-    "tensorflow": "TensorFlow",
-    "scikit-learn": "Scikit-Learn",
-    "sklearn": "Scikit-Learn",
-    "html": "HTML",
-    "html5": "HTML",
-    "css": "CSS",
-    "css3": "CSS",
-    "tailwind": "Tailwind CSS",
-    "tailwindcss": "Tailwind CSS",
-    "linux": "Linux",
-    "terraform": "Terraform",
-    "flask": "Flask",
-    "django": "Django",
-    "fastapi": "FastAPI",
-    "spring boot": "Spring Boot",
-    "springboot": "Spring Boot",
-    "kotlin": "Kotlin",
-    "swift": "Swift",
-    "react native": "React Native",
-    "flutter": "Flutter",
-    "excel": "Excel",
-    "tableau": "Tableau",
-    "power bi": "Power BI",
-    "powerbi": "Power BI",
-    "microservices": "Microservices",
-    "redis": "Redis",
-    "graphql": "GraphQL",
-}
+from analyzer.skills_extractor import extract_skills, get_skill_dictionary_manager
 
-# Structured skill requirement datasets for supported tech career roles
+SKILL_ALIASES = get_skill_dictionary_manager().aliases
+
 ROLE_SKILL_REQUIREMENTS: Dict[str, List[Dict[str, str]]] = {
     "Backend Developer": [
         {
@@ -679,92 +597,20 @@ def get_supported_roles() -> List[str]:
 
 
 def normalize_skill(skill: str) -> str:
-    """Normalize a skill name into its canonical form using aliases and case-insensitivity.
-
-    Args:
-        skill: Raw skill string (e.g. 'js', 'Python3', 'postgres').
-
-    Returns:
-        Canonical skill name (e.g. 'JavaScript', 'Python', 'PostgreSQL').
-    """
-    if not skill:
-        return ""
-
-    cleaned = skill.strip()
-    lowered = cleaned.lower()
-
-    if lowered in SKILL_ALIASES:
-        return SKILL_ALIASES[lowered]
-
-    # Return original cleaned skill title-cased or exact
-    return cleaned
+    return get_skill_dictionary_manager().resolve_skill(skill)
 
 
 def normalize_skill_set(skills: Any) -> Set[str]:
-    """Convert any collection of skills or raw text into a normalized canonical skill set.
-
-    Args:
-        skills: List of skill strings, set, or raw string.
-
-    Returns:
-        Set of normalized canonical skill names (lowercased for matching, plus canonical).
-    """
-    normalized: Set[str] = set()
-    if not skills:
-        return normalized
-
     if isinstance(skills, str):
-        # Extract or split
-        from analyzer.skills_extractor import extract_skills
-        skill_list = extract_skills(skills)
-    elif isinstance(skills, (list, tuple, set)):
-        skill_list = list(skills)
-    else:
-        skill_list = []
-
-    for item in skill_list:
-        if not item or not isinstance(item, str):
-            continue
-        canon = normalize_skill(item)
-        normalized.add(canon.lower())
-        # Also add original cleaned name lowercased
-        normalized.add(item.strip().lower())
-
-    return normalized
+        skills = extract_skills(skills)
+    if not isinstance(skills, (list, tuple, set)):
+        return set()
+    resolve = get_skill_dictionary_manager().resolver()
+    return {resolve(skill).casefold() for skill in skills} - {""}
 
 
 def is_skill_present(candidate_skills_norm: Set[str], required_skill_name: str) -> bool:
-    """Check whether a required skill is present in the candidate's normalized skills.
-
-    Guarantees existing skills are not incorrectly marked as missing by checking:
-    1. Direct exact or lowercased match.
-    2. Canonical alias match (e.g. 'js' matches 'JavaScript').
-    3. Compound/variant match (e.g. 'python 3' matches 'Python', 'k8s' matches 'Kubernetes').
-
-    Args:
-        candidate_skills_norm: Set of lowercased candidate skills and aliases.
-        required_skill_name: Canonical name of required role skill.
-
-    Returns:
-        Boolean indicating presence.
-    """
-    req_lower = required_skill_name.lower()
-
-    # 1. Exact lower match
-    if req_lower in candidate_skills_norm:
-        return True
-
-    # 2. Check all candidate skills against aliases
-    for cand in candidate_skills_norm:
-        if normalize_skill(cand).lower() == req_lower:
-            return True
-
-    # 3. Check if required skill alias matches candidate skill
-    for alias, canonical in SKILL_ALIASES.items():
-        if canonical.lower() == req_lower and alias in candidate_skills_norm:
-            return True
-
-    return False
+    return normalize_skill(required_skill_name).casefold() in normalize_skill_set(candidate_skills_norm)
 
 
 def get_best_matching_role(resume_skills: Any) -> str:
@@ -776,13 +622,16 @@ def get_best_matching_role(resume_skills: Any) -> str:
     Returns:
         Name of the best-matching supported role (e.g. 'Backend Developer').
     """
-    cand_norm = normalize_skill_set(resume_skills)
+    return _best_role(normalize_skill_set(resume_skills), get_skill_dictionary_manager().resolver())
+
+
+def _best_role(cand_norm, resolve):
     best_role = "Full Stack Developer"
     best_match_count = -1
     best_percentage = -1
 
     for role_name, requirements in ROLE_SKILL_REQUIREMENTS.items():
-        matched = sum(1 for req in requirements if is_skill_present(cand_norm, req["skill"]))
+        matched = sum(1 for req in requirements if resolve(req["skill"]).casefold() in cand_norm)
         pct = (matched / len(requirements)) * 100 if requirements else 0
 
         if matched > best_match_count or (matched == best_match_count and pct > best_percentage):
@@ -821,8 +670,7 @@ def analyze_skill_gap(
         - all_roles_summary: Comparison metrics across all supported roles.
     """
     cand_norm = normalize_skill_set(resume_skills)
-
-    # Resolve target role
+    resolve = get_skill_dictionary_manager().resolver()
     is_auto_detected = False
     resolved_role = None
 
@@ -835,7 +683,7 @@ def analyze_skill_gap(
                 break
 
     if not resolved_role:
-        resolved_role = get_best_matching_role(resume_skills)
+        resolved_role = _best_role(cand_norm, resolve)
         is_auto_detected = True
 
     role_requirements = ROLE_SKILL_REQUIREMENTS[resolved_role]
@@ -844,8 +692,8 @@ def analyze_skill_gap(
     missing_skills: List[Dict[str, str]] = []
 
     for req in role_requirements:
-        skill_name = req["skill"]
-        if is_skill_present(cand_norm, skill_name):
+        skill_name = resolve(req["skill"])
+        if skill_name.casefold() in cand_norm:
             matching_skills.append({
                 "skill": skill_name,
                 "category": req["category"],
@@ -893,7 +741,7 @@ def analyze_skill_gap(
     # Comparison metrics across all supported roles
     all_roles_summary: List[Dict[str, Any]] = []
     for role_name, reqs in ROLE_SKILL_REQUIREMENTS.items():
-        role_matched = sum(1 for r in reqs if is_skill_present(cand_norm, r["skill"]))
+        role_matched = sum(1 for r in reqs if resolve(r["skill"]).casefold() in cand_norm)
         role_pct = round((role_matched / len(reqs)) * 100) if reqs else 0
         all_roles_summary.append({
             "role": role_name,

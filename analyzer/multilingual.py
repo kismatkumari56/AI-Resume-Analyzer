@@ -469,6 +469,7 @@ def extract_multilingual_skills(
     source_lang: str = "en",
     semantic_model=None,
     semantic_threshold: float = 0.62,
+    *, base_skills: Optional[List[str]] = None,
 ) -> Tuple[List[str], List[Dict[str, Any]], bool]:
     """Extract canonical skills across English and localized/non-English terms.
 
@@ -479,7 +480,7 @@ def extract_multilingual_skills(
         return [], [], False
 
     # 1. Standard English regex skill extraction (handles Python, Docker, React, etc. in any script/resume)
-    english_found = extract_skills(raw)
+    english_found = extract_skills(raw) if base_skills is None else base_skills
     detected_set: Set[str] = set(english_found)
     previews: List[Dict[str, Any]] = []
     seen_preview_keys: Set[Tuple[str, str]] = set()
@@ -575,6 +576,7 @@ def extract_multilingual_skills(
 def normalize_multilingual_resume(
     resume_text: Optional[str],
     semantic_model=None,
+    *, base_skills: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Run language detection, cross-lingual header mapping, and multilingual skill extraction.
 
@@ -614,6 +616,7 @@ def normalize_multilingual_resume(
     skills, translated_previews, semantic_active = extract_multilingual_skills(
         raw,
         source_lang=language_info["code"],
+        base_skills=base_skills,
         semantic_model=semantic_model,
     )
 
