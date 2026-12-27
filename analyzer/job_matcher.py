@@ -328,13 +328,13 @@ def match_resume_to_job(
             **semantic_kwargs,
         )
     except Exception as exc:
-        logger.warning("Error running semantic matching: %s", exc)
+        logger.warning("Error running semantic matching: %s", type(exc).__name__)
         semantic_result = {
             "semantic_similarity": None,
             "section_similarities": {},
             "semantically_related_skills": [],
             "status": "error",
-            "error_message": str(exc),
+            "error_message": "Semantic matching failed.",
         }
 
     semantically_related = semantic_result.get("semantically_related_skills") or []

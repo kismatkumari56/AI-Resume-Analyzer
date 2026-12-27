@@ -207,11 +207,13 @@ def score_with_profile(
     profile_key: str = "auto",
     job_description: Optional[str] = None,
     found_skills: Optional[List[str]] = None,
+    *, baseline: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Score a resume using a specified or auto-detected profile and compute baseline deltas."""
     text = resume_text or ""
     text_lower = text.lower()
-    baseline = calculate_resume_score(text)
+    if baseline is None:
+        baseline = calculate_resume_score(text)
     baseline_score = baseline["score"]
     baseline_breakdown = dict(baseline["breakdown"])
 
