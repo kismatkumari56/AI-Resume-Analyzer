@@ -149,6 +149,21 @@ def build_report(data):
             f"Gaps (>6 mos): {len(seniority.get('employment_gaps', []))}"
         )
 
+    claim_ver = data.get("claim_verification") or {}
+    if claim_ver and claim_ver.get("total_skills", 0) > 0:
+        _heading(pdf, "Skill-to-Evidence Claim Grounding")
+        _write(
+            pdf,
+            f"Grounding Score: {claim_ver.get('grounding_score', 0)}% "
+            f"({claim_ver.get('rating', 'N/A')}) | "
+            f"Evidence-Backed: {claim_ver.get('evidence_backed_count', 0)}/{claim_ver.get('total_skills', 0)}"
+        )
+        orphans = claim_ver.get("unverified_claims") or []
+        if orphans:
+            _write(pdf, "Unverified / Orphan Claims: " + ", ".join(orphans[:12]))
+        for rec in (claim_ver.get("recommendations") or [])[:4]:
+            _write(pdf, "- " + rec)
+
     pdf.ln(8)
     pdf.set_font("Helvetica", "I", 9)
     pdf.set_text_color(120, 120, 140)
@@ -305,6 +320,23 @@ def build_txt_report(data):
         )
         for gap in seniority.get("employment_gaps") or []:
             lines.append(f"  * {gap.get('advisory', '')}")
+        lines.append("")
+
+    claim_ver = data.get("claim_verification") or {}
+    if claim_ver and claim_ver.get("total_skills", 0) > 0:
+        lines.append(divider_single)
+        lines.append("SKILL-TO-EVIDENCE CLAIM GROUNDING")
+        lines.append(divider_single)
+        lines.append(
+            f"Grounding Score: {claim_ver.get('grounding_score', 0)}% "
+            f"({claim_ver.get('rating', 'N/A')}) | "
+            f"Evidence-Backed: {claim_ver.get('evidence_backed_count', 0)}/{claim_ver.get('total_skills', 0)}"
+        )
+        orphans = claim_ver.get("unverified_claims") or []
+        if orphans:
+            lines.append("Unverified / Orphan Claims: " + ", ".join(orphans[:12]))
+        for rec in (claim_ver.get("recommendations") or [])[:4]:
+            lines.append(f"  * {rec}")
         lines.append("")
 
     # Footer

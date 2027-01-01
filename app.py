@@ -29,6 +29,7 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.claim_verifier import verify_claims
 from analyzer.density_auditor import audit_resume_density
 from analyzer.clarity_auditor import audit_resume_clarity
 from analyzer.integrity_verifier import verify_resume_integrity
@@ -302,6 +303,14 @@ def analyze():
             found_skills=found_skills,
         )
 
+        # Offline Skill-to-Evidence Grounding & Portfolio Claim Audit (Issue #134)
+        claim_verification = verify_claims(
+            found_skills=found_skills,
+            resume_sections=resume_sections,
+            extracted_links=extracted_links,
+            resume_text=resume_text,
+        )
+
         # Temporal Skill Recency & Career Trajectory Estimator
         skill_proficiency = estimate_skill_proficiency(
             resume_text,
@@ -457,6 +466,7 @@ def analyze():
             "portfolio_audit": portfolio_audit,
             "skill_proficiency": skill_proficiency,
             "integrity_audit": integrity_audit,
+            "claim_verification": claim_verification,
             "duplicate_analysis": duplicate_analysis,
             "skill_gap": skill_gap,
             "seniority_analysis": seniority_analysis,
@@ -529,6 +539,7 @@ def analyze():
                 "achievements": achievements,
                 "duplicate_analysis": duplicate_analysis,
                 "skill_gap": skill_gap,
+                "claim_verification": claim_verification,
                 "seniority_analysis": seniority_analysis,
                 "roadmap": roadmap,
                 "roadmap_id": roadmap_id,
@@ -563,6 +574,7 @@ def analyze():
             portfolio_audit=portfolio_audit,
             skill_proficiency=skill_proficiency,
             integrity_audit=integrity_audit,
+            claim_verification=claim_verification,
             cover_letter=cover_letter,
             cover_letter_json=json.dumps(cover_letter),
             interview_prep=interview_prep,

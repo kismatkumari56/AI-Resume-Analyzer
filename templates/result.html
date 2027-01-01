@@ -281,6 +281,37 @@
     </section>
     {% endif %}
 
+    {% if claim_verification and claim_verification.total_skills > 0 %}
+    <!-- Skill-to-Evidence Claim Grounding & Portfolio Auditor (Issue #134) -->
+    <section class="result-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 18px;">Skill-to-Evidence Claim Grounding</h2>
+            <span class="tag">{{ claim_verification.grounding_score }}% &middot; {{ claim_verification.rating }}</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; font-size: 13px;">
+            <span class="skill-tag">Evidence-Backed: {{ claim_verification.evidence_backed_count }} / {{ claim_verification.total_skills }}</span>
+            <span class="skill-tag {% if claim_verification.unverified_count > 0 %}missing{% endif %}">
+                Unverified / Orphan Claims: {{ claim_verification.unverified_count }}
+            </span>
+            <span class="skill-tag {% if claim_verification.link_audit.total_issues > 0 %}missing{% endif %}">
+                Link Audit Issues: {{ claim_verification.link_audit.total_issues }}
+            </span>
+        </div>
+        {% if claim_verification.unverified_claims %}
+        <p style="margin: 6px 0; font-size: 13px;">
+            <strong>Unverified skills:</strong> {{ claim_verification.unverified_claims | join(', ') }}
+        </p>
+        {% endif %}
+        {% if claim_verification.recommendations %}
+        <ul style="margin: 8px 0 0 18px; font-size: 13px;">
+            {% for rec in claim_verification.recommendations %}
+            <li>{{ rec }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
+
     <!-- Detected Skills -->
     <section class="result-card">
 
