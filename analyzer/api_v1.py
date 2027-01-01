@@ -422,13 +422,16 @@ def analyze_api():
     suggestions = get_suggestions(found_skills)
     score_data = calculate_resume_score(resume_text)
     recommendations = generate_recommendations(resume_text)
-    keyword_analysis = analyze_keywords(resume_text, job_description)
     ats_result = analyze_ats(resume_text, found_skills)
     job_match = match_resume_to_job(
         found_skills,
         job_description,
         resume_text=resume_text,
         resume_sections=resume_sections,
+    )
+    keyword_analysis = analyze_keywords(
+        resume_text, job_description, resume_sections,
+        requirement_groups=job_match.get("requirement_groups", ()),
     )
 
     return success_response({

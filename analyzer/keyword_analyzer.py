@@ -18,6 +18,7 @@ import re
 from collections import Counter
 
 from analyzer.acronym_normalizer import expand_equivalents, find_term_in_text
+from analyzer.skill_taxonomy import normalize_skill
 from analyzer.skills_extractor import SKILLS
 
 
@@ -414,7 +415,32 @@ def extract_section_keywords(resume_sections, wanted_job_keywords=None):
     return section_results, cross_section_keywords
 
 
-def _make_tips(keywords, job_match):
+def _job_tip_terms(missing, requirement_groups):
+    """Suggest an outstanding choice once while preserving literal word counts."""
+    if not requirement_groups:
+        return [item["keyword"] for item in missing]
+
+    choices = set()
+    independent = set()
+    gaps = []
+    for group in requirement_groups:
+        if len(group["options"]) == 1:
+            independent.add(normalize_skill(group["options"][0]))
+        else:
+            choices.update(normalize_skill(s) for s in group["options"])
+            if group["remaining"]:
+                gaps.append(group["gap"])
+
+    # A skill can be both an alternative and a separate explicit requirement.
+    grouped_only = choices - independent
+    names = [
+        item["keyword"] for item in missing
+        if normalize_skill(item["keyword"]) not in grouped_only
+    ]
+    return list(dict.fromkeys(gaps + names))
+
+
+def _make_tips(keywords, job_match, requirement_groups):
     """Write short, plain-English advice based on the results."""
     tips = []
 
@@ -427,11 +453,12 @@ def _make_tips(keywords, job_match):
             )
 
     if job_match and job_match["missing"]:
-        names = ", ".join(item["keyword"] for item in job_match["missing"][:6])
-        tips.append(
-            "Add these job keywords if you really have the skill or "
-            f"experience: {names}."
-        )
+        names = _job_tip_terms(job_match["missing"], requirement_groups)
+        if names:
+            tips.append(
+                "Add these job keywords if you really have the skill or "
+                f"experience: {', '.join(names[:6])}."
+            )
 
     if not keywords:
         tips.append(
@@ -449,8 +476,11 @@ def _make_tips(keywords, job_match):
 # Main function
 # ------------------------------------------------------------------
 
-def analyze_keywords(resume_text, job_description="", resume_sections=None):
+def analyze_keywords(resume_text, job_description="", resume_sections=None, *,
+                     requirement_groups=()):
     """Analyze the keywords of a resume (and compare with a job description).
+
+    Evaluated requirement groups refine advice without changing keyword counts.
 
     Returns a dictionary:
         total_words            number of words in the resume
@@ -515,7 +545,7 @@ def analyze_keywords(resume_text, job_description="", resume_sections=None):
         "repeated_total": sum(1 for k in keywords if k["status"] == "repeated"),
         "overused_total": sum(1 for k in keywords if k["status"] == "overused"),
         "job_match": job_match,
-        "tips": _make_tips(keywords, job_match),
+        "tips": _make_tips(keywords, job_match, requirement_groups),
         "rules": {
             "repeated_count": REPEATED_MIN_COUNT,
             "overused_count": OVERUSED_MIN_COUNT,

@@ -233,11 +233,6 @@ def analyze():
 
         # Section-wise improvement recommendations
         recommendations = generate_recommendations(analysis_text)
-        # Keyword analysis (optional job description from the form)
-        job_description = request.form.get("job_description", "")
-        job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
-
-        keyword_analysis = analyze_keywords(analysis_text, job_description)
         # ATS Compatibility Analysis
         ats_result = analyze_ats(analysis_text, found_skills)
         recommendations = generate_recommendations(resume_text, extracted_links=extracted_links)
@@ -248,11 +243,6 @@ def analyze():
             job_description = request.form.get("job_description", "")
         job_description = str(job_description or "")[:MAX_JOB_DESCRIPTION_LENGTH]
 
-        keyword_analysis = analyze_keywords(
-            resume_text,
-            job_description,
-            resume_sections=resume_sections
-        )
         # ATS Compatibility Analysis
         ats_result = analyze_ats(resume_text, found_skills, extracted_links=extracted_links)
 
@@ -325,6 +315,10 @@ def analyze():
             resume_text=analysis_text,
             resume_sections=resume_sections,
             is_multilingual=is_multilingual,
+        )
+        keyword_analysis = analyze_keywords(
+            resume_text, job_description, resume_sections,
+            requirement_groups=job_match.get("requirement_groups", ()),
         )
 
         # Multi-Role Portfolio Matching (Issue #86)

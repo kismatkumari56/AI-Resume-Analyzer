@@ -237,6 +237,9 @@ def test_uploaded_resume_has_one_remaining_choice(client, skills, requirement, g
     assert choice["remaining"] == 1
     assert choice["matched"] == matched
     assert data["job_match"]["missing_skills"] == [gap]
+    advice = data["keyword_analysis"]["tips"]
+    assert sum(gap in tip for tip in advice) == 1
+    assert not any(name in tip for name in matched for tip in advice)
     plan = data["report"]["learning_plan"]
     assert [item["skill"] for item in plan["prioritized_skills"]] == [gap]
 
