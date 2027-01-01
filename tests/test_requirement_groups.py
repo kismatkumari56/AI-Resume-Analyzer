@@ -110,6 +110,102 @@ def test_distinct_choices_repeated_in_reverse_order_count_once(no_embeddings):
     assert_coverage(result, jd, 50, 1, 2, ["SQL"], [])
 
 
+def test_heading_scope_keeps_bullets_and_metadata_with_their_section():
+    jd = (
+        "Senior Engineer\nPreferred: Node.js or Express.js\n"
+        "- React.js or Vue.js\n- Master's degree in Computer Science\n"
+        "Benefits: AWS or Azure\n- Docker or Git\n"
+        "Required: At least 3 years of experience with Python and SQL\n"
+        "- C++ or C#"
+    )
+    parsed = parse_job_description(jd)
+    assert parsed["requirement_groups"] == [
+        group("Node.js", "Express", level="preferred"),
+        group("React", "Vue", level="preferred"),
+        group("Python"), group("SQL"), group("C++", "C#"),
+    ]
+    assert parsed["preferred_skills"] == ["Express", "Node.js", "React", "Vue"]
+    assert parsed["required_skills"] == ["C#", "C++", "Python", "SQL"]
+    assert parsed["min_experience_years"] == 3
+    assert parsed["education_requirements"] == ["Master's Degree in Computer Science (Preferred)"]
+    assert parsed["seniority_level"] == "Senior"
+
+
+@pytest.mark.parametrize("text", [
+    "Required: Node.js or FastAPI. Git or SQL is a plus.",
+    "Required: Node.js or FastAPI;Preferred: Git or SQL",
+    "Required: Node.js or FastAPI Preferred skills: Git or SQL",
+    "Required: Node.js or FastAPI, Nice-to-have: Git or SQL",
+])
+def test_independent_clauses_keep_their_own_priority(text):
+    assert parse_job_description(text)["requirement_groups"] == [
+        group("Node.js", "FastAPI"), group("Git", "SQL", level="preferred"),
+    ]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Any 2 of JS, ECMAScript, Python3, SQL",
+     [group("JavaScript", "Python", "SQL", minimum=2)]),
+    ("One of C Sharp, C#, CPP, or Rust", [group("C#", "C++", "Rust")]),
+    ("Google Cloud Platform or Microsoft Azure", [group("GCP", "Azure")]),
+    ("Node JS, Node.js, and React JS", [group("Node.js"), group("React")]),
+    ("SQL and one of Kubernetes, Docker, or Git",
+     [group("SQL"), group("Kubernetes", "Docker", "Git")]),
+    ("two of (Kube, Docker, Terraform) and CI/CD",
+     [group("Kubernetes", "Docker", "Terraform", minimum=2), group("CI/CD")]),
+    ("(AWS or Azure), Linux, (C++ or C#)",
+     [group("AWS", "Azure"), group("Linux"), group("C++", "C#")]),
+    ("Redis, MongoDB, or PostgreSQL", [group("Redis", "MongoDB", "PostgreSQL")]),
+    ("Git or Docker, Python or Java", [group("Git", "Docker"), LANGUAGE]),
+    ("Python/Java and CI/CD", [group("Python"), group("Java"), group("CI/CD")]),
+    ("Go to market. Plan C. Express interest in Foo.js.", []),
+])
+def test_skill_spans_and_explicit_lists(text, expected):
+    parsed = parse_job_description(text)
+    assert parsed["requirement_groups"] == expected
+    names = {name for item in expected for name in item["options"]}
+    assert parsed["all_skills"] == sorted(names, key=str.lower)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Preferred: JS or Python\nRequired: Py or JavaScript",
+     [group("JavaScript", "Python")]),
+    ("One of AWS, Git, Docker\nAny 2 of Git, Docker, AWS",
+     [group("AWS", "Git", "Docker", minimum=2)]),
+    ("Python or Java\nTwo of Java, Python\nPY",
+     [group("Python"), group("Java")]),
+    ("Required: JS or Go\nPreferred: Go or ECMAScript\nRequired: JS",
+     [group("JavaScript", "Go"), group("JavaScript")]),
+    ("At least 2 of JS, JavaScript, SQL", [group("JavaScript"), group("SQL")]),
+])
+def test_duplicates_preserve_first_order_and_strongest_requirement(text, expected):
+    parsed = parse_job_description(text)
+    assert parsed["requirement_groups"] == expected
+    assert parsed["preferred_skills"] == []
+
+
+@pytest.mark.parametrize("text", [
+    "One of UnknownTool, Python or Java",
+    "One of Python, UnknownTool, Java or SQL",
+    "One of Python, Java and UnknownTool",
+    "Python or Java and SQL",
+    "SQL and Python or Java",
+    "(Python or Java) or SQL",
+    "SQL and ((Python or Java))",
+    "At least -1 of Python, Java, SQL",
+    "1.5 of Python or Java",
+    "One of Python,, or Java",
+    "One of Python, Java or",
+    "One of (Python, Java, UnknownTool)",
+    "At least 3 of Python, Py, Java",
+])
+def test_unsupported_syntax_never_relaxes_a_partial_list(text):
+    names = sorted((s for s in ("Python", "Java", "SQL") if s in text), key=text.index)
+    parsed = parse_job_description(text)
+    assert parsed["requirement_groups"] == [group(name) for name in names]
+    assert parsed["required_skills"] == sorted(names)
+
+
 def test_preferred_groups_retain_lower_weight_and_ignore_boilerplate(no_embeddings):
     jd = ("Required: Python or Java\nPreferred qualifications\n"
           "At least 2 of Git, Docker, SQL\nBenefits\nAWS or Azure")
