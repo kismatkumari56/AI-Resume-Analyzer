@@ -1,9 +1,11 @@
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 from pypdf import PdfReader
 
+from analyzer.job_matcher import match_resume_to_job
 from analyzer.report_generator import build_report, build_txt_report
 from app import app
 
@@ -40,6 +42,21 @@ def pdf_text(pdf_bytes):
 
 
 class ReportTests(unittest.TestCase):
+
+    def test_choice_reports_distinguish_credit_and_evidence(self):
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=None):
+            for jd, skills, direct, next_step in [
+                ("Python or Java", ["Python", "Java"], "1 of 1", "Met by Python, Java"),
+                ("Two of Python, Java, SQL", ["Python"], "1 of 2", "Choose Java or SQL"),
+            ]:
+                match = match_resume_to_job(skills, jd)
+                report = dict(DATA, job_match=match)
+                for text in (pdf_text(build_report(report)), build_txt_report(report)):
+                    with self.subTest(jd=jd, header=text.splitlines()[0]):
+                        self.assertIn(f"{direct} skill requirements met directly", text)
+                        self.assertIn(next_step, text)
+                        self.assertNotIn("Required Skills Found", text)
+                        self.assertNotIn("required skills found", text)
 
     def test_report_contains_the_results(self):
         pdf = build_report(DATA)

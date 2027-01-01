@@ -2,6 +2,8 @@
 
 import io
 import json
+import re
+from html import unescape
 from unittest.mock import patch
 
 import pytest
@@ -633,3 +635,52 @@ def test_api_and_pdf_upload_agree_on_satisfied_choice(client):
     assert 'id="learningPlanCard"' not in html
     tips = html.split(">What to do</h3>", 1)[1].split("</section>", 1)[0]
     assert "Java" not in tips
+
+
+@pytest.mark.parametrize("jd, skills, phrase, keywords, gap", [
+    pytest.param("Python or Java", "Python", "Python or Java — Met by Python",
+                 "1 / 2 (50%)", None, id="A1"),
+    pytest.param("Python or Java", "Python, Java", "Python or Java — Met by Python, Java",
+                 "2 / 2 (100%)", None, id="A3"),
+    pytest.param("Python or Java", "SQL", "Python or Java — Choose Python or Java",
+                 "0 / 2 (0%)", "Python or Java", id="A4"),
+    pytest.param("At least two of Python, Java, SQL", "Python",
+                 "2 of Python, Java, SQL — Found Python — Choose Java or SQL",
+                 "1 / 3 (33%)", "Java or SQL", id="A9"),
+])
+def test_html_separates_literal_presence_from_requirement_credit(
+        client, jd, skills, phrase, keywords, gap):
+    response = client.post("/analyze", data={"resume": sample_pdf(skills), "job_description": jd})
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert html.count("<h2>Job Description Match</h2>") == 1
+    card = html.split("<h2>Job Description Match</h2>", 1)[1].split("</section>", 1)[0]
+    text = " ".join(unescape(re.sub(r"<[^>]+>", "", card)).split())
+    assert text.count(phrase) == 1
+    assert "Required" in text and "Weighted skill coverage" in text
+    assert "Missing Skills (" not in text and "Matching Skills (" not in text
+    assert card.count("does not represent guaranteed hiring probability") == 1
+    literal = html.split("Literal keyword presence", 1)[1].split("What to do", 1)[0]
+    assert keywords in " ".join(literal.split())
+    assert "✗ Java" not in literal
+    tips = html.split(">What to do</h3>", 1)[1].split("</section>", 1)[0]
+    if gap:
+        assert tips.count(gap) == 1
+    else:
+        assert "Java" not in tips
+        assert 'id="learningPlanCard"' not in html
+
+
+def test_mixed_priorities_separate_the_direct_count_and_weighted_score(client):
+    response = client.post("/analyze", data={
+        "resume": sample_pdf("Java, SQL"),
+        "job_description": "Required: Python or Java. Preferred: Two of Git, Docker, SQL",
+    })
+    assert response.status_code == 200
+    card = response.get_data(as_text=True).split(
+        "<h2>Job Description Match</h2>", 1
+    )[1].split("</section>", 1)[0]
+    text = " ".join(unescape(re.sub(r"<[^>]+>", " ", card)).split())
+    assert "Preferred" in text and "Found SQL" in text and "Choose Git or Docker" in text
+    assert "2 of 3" in text and "Weighted skill coverage 75%" in text
+    assert "2 / 3 (75%)" not in text

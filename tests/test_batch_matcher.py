@@ -48,6 +48,17 @@ ROLE_DEVOPS = {
 
 class TestMultiRolePortfolioMatcher(unittest.TestCase):
 
+    def test_role_summary_counts_remaining_skills_instead_of_gap_labels(self):
+        role = {"role_name": "Platform", "job_description": "Any 2 of Git, Docker, AWS"}
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=None):
+            result = compare_resume_to_roles([], [role])
+        ranked, = result["ranked_roles"]
+        self.assertEqual(ranked["missing_skills"], ["2 of Git, Docker, AWS"])
+        self.assertEqual(ranked["missing_count"], 2)
+        summary = " ".join(result["strategic_recommendations"])
+        self.assertIn("2 of Git, Docker, AWS", summary)
+        self.assertNotIn("1 missing skill", summary)
+
     def test_matrix_uses_demonstrated_choices_and_one_remaining_gap(self):
         roles = [
             {"role_name": "Backend", "job_description": "Python or Java"},
