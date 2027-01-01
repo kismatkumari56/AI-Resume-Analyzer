@@ -64,8 +64,11 @@ _HEADINGS = {
 }
 # Reuse the standalone labels. A second heading may follow a list directly.
 _INLINE_HEADING = re.compile(
-    r"(?<![\w-])(?<!following )(?:"
-    + "|".join(f"(?P<{tag}>{regex.pattern[1:-1]})" for tag, regex in _HEADINGS.items())
+    r"(?<![\w-])(?:"
+    + "|".join(
+        f"(?P<{tag}>{regex.pattern.removeprefix('^').removesuffix('$')})"
+        for tag, regex in _HEADINGS.items()
+    )
     + r")\s*:",
     re.IGNORECASE,
 )
@@ -144,7 +147,11 @@ def _split_inline_clauses(line: str):
         heading = None
         start = 0
         for match in _INLINE_HEADING.finditer(part):
-            previous = part[start:match.start()].strip(" \t,|")
+            previous = part[start:match.start()]
+            # "Two of the following skills:" introduces a list, not a section.
+            if re.search(r"\bfollowing\s+$", previous, re.IGNORECASE):
+                continue
+            previous = previous.strip(" \t,|")
             if previous or heading:
                 yield heading, previous
             heading = match.lastgroup

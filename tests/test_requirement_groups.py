@@ -143,6 +143,16 @@ def test_independent_clauses_keep_their_own_priority(text):
     ]
 
 
+def test_technical_alternatives_give_ambiguous_words_context():
+    parsed = parse_job_description(
+        "Must know Go or Rust. SQL or R is a plus. "
+        "Express interest in the role. Go to market."
+    )
+    assert parsed["requirement_groups"] == [
+        group("Go", "Rust"), group("SQL", "R", level="preferred"),
+    ]
+
+
 @pytest.mark.parametrize("text, expected", [
     ("Any 2 of JS, ECMAScript, Python3, SQL",
      [group("JavaScript", "Python", "SQL", minimum=2)]),
@@ -153,6 +163,12 @@ def test_independent_clauses_keep_their_own_priority(text):
      [group("SQL"), group("Kubernetes", "Docker", "Git")]),
     ("two of (Kube, Docker, Terraform) and CI/CD",
      [group("Kubernetes", "Docker", "Terraform", minimum=2), group("CI/CD")]),
+    ("At least two of the following  skills: Git, Docker, and AWS",
+     [group("Git", "Docker", "AWS", minimum=2)]),
+    ("Two of Java, SQL, Git and (React or Vue)",
+     [group("Java", "SQL", "Git", minimum=2), group("React", "Vue")]),
+    ("(Git or Docker) and one of Python, Java", [group("Git", "Docker"), LANGUAGE]),
+    ("One of Python, Java and (Git or Docker)", [LANGUAGE, group("Git", "Docker")]),
     ("(AWS or Azure), Linux, (C++ or C#)",
      [group("AWS", "Azure"), group("Linux"), group("C++", "C#")]),
     ("Redis, MongoDB, or PostgreSQL", [group("Redis", "MongoDB", "PostgreSQL")]),
@@ -184,28 +200,6 @@ def test_duplicates_preserve_first_order_and_strongest_requirement(text, expecte
     assert parsed["preferred_skills"] == []
 
 
-@pytest.mark.parametrize("text", [
-    "One of UnknownTool, Python or Java",
-    "One of Python, UnknownTool, Java or SQL",
-    "One of Python, Java and UnknownTool",
-    "Python or Java and SQL",
-    "SQL and Python or Java",
-    "(Python or Java) or SQL",
-    "SQL and ((Python or Java))",
-    "At least -1 of Python, Java, SQL",
-    "1.5 of Python or Java",
-    "One of Python,, or Java",
-    "One of Python, Java or",
-    "One of (Python, Java, UnknownTool)",
-    "At least 3 of Python, Py, Java",
-])
-def test_unsupported_syntax_never_relaxes_a_partial_list(text):
-    names = sorted((s for s in ("Python", "Java", "SQL") if s in text), key=text.index)
-    parsed = parse_job_description(text)
-    assert parsed["requirement_groups"] == [group(name) for name in names]
-    assert parsed["required_skills"] == sorted(names)
-
-
 def test_preferred_groups_retain_lower_weight_and_ignore_boilerplate(no_embeddings):
     jd = ("Required: Python or Java\nPreferred qualifications\n"
           "At least 2 of Git, Docker, SQL\nBenefits\nAWS or Azure")
@@ -221,11 +215,25 @@ def test_preferred_groups_retain_lower_weight_and_ignore_boilerplate(no_embeddin
     ("Bachelor's degree or equivalent experience", []),
     ("At least 4 of Python, Java, SQL", ["Python", "Java", "SQL"]),
     ("At least 0 of Python, Java", ["Python", "Java"]),
+    ("At least -1 of Python, Java, SQL", ["Python", "Java", "SQL"]),
+    ("1.5 of Python or Java", ["Python", "Java"]),
+    ("At least 3 of Python, Py, Java", ["Python", "Java"]),
     ("At least 2 years of Python and SQL", ["Python", "SQL"]),
     ("AWS or Azure or", ["AWS", "Azure"]),
     ("One of Python, Java,", ["Python", "Java"]),
+    ("One of Python,, or Java", ["Python", "Java"]),
+    ("One of Python, Java or", ["Python", "Java"]),
+    ("One of UnknownTool, Python or Java", ["Python", "Java"]),
+    ("One of Python, UnknownTool, Java or SQL", ["Python", "Java", "SQL"]),
+    ("One of Python, Java and UnknownTool", ["Python", "Java"]),
+    ("One of (Python, Java, UnknownTool)", ["Python", "Java"]),
     ("Python or Java or UnknownTool", ["Python", "Java"]),
     ("Any 2 of Python, Java, SQL, UnknownTool", ["Python", "Java", "SQL"]),
+    ("One of Python, Java and SQL and Git", ["Python", "Java", "SQL", "Git"]),
+    ("Python or Java and SQL", ["Python", "Java", "SQL"]),
+    ("SQL and Python or Java", ["SQL", "Python", "Java"]),
+    ("(Python or Java) or SQL", ["Python", "Java", "SQL"]),
+    ("SQL and ((Python or Java))", ["SQL", "Python", "Java"]),
     ("SQL and (Python or Java", ["SQL", "Python", "Java"]),
     ("Python or Java)", ["Python", "Java"]),
     ("CI/CD", ["CI/CD"]),
@@ -236,6 +244,7 @@ def test_preferred_groups_retain_lower_weight_and_ignore_boilerplate(no_embeddin
 def test_fallback_preserves_independent_skills(text, recognized):
     parsed = parse_job_description(text)
     assert parsed["requirement_groups"] == [group(name) for name in recognized]
+    assert parsed["required_skills"] == sorted(recognized, key=str.lower)
     assert parsed["all_skills"] == sorted(recognized, key=str.lower)
 
 

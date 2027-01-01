@@ -42,10 +42,17 @@ def _vocabulary():
 def _skill_spans(text):
     """Keep the connector text outside the spans, even for contextual terms."""
     pattern, ambiguous, aliases = _vocabulary()
+    hits = list(pattern.finditer(text))
+    # An explicit OR between known skills supplies context even when the
+    # surrounding prose would exclude a short language name on its own.
+    alternatives = set()
+    for left, right in zip(hits, hits[1:]):
+        if re.fullmatch(r"\s*,?\s*or\s*", text[left.end():right.start()]):
+            alternatives.update((left.start(), right.start()))
     valid_ends = {}
-    for hit in pattern.finditer(text):
+    for hit in hits:
         term = hit.group()
-        if term in ambiguous:
+        if term in ambiguous and hit.start() not in alternatives:
             if term not in valid_ends:
                 valid_ends[term] = {m.end() for m in ambiguous[term].finditer(text)}
             if hit.end() not in valid_ends[term]:
@@ -73,13 +80,16 @@ def _individual(names, level):
 
 def _list_minimum(prefix, suffix, connectors):
     """Only relax a complete list whose connectors have a clear meaning."""
+    minimum = _minimum(prefix)
+    if minimum and re.fullmatch(r",?\s*and\s*\(", suffix):
+        # A separate parenthesized requirement follows this counted list.
+        suffix = ""
     # A dangling separator may hide an unknown option on either side.
     if (re.search(r"(?:[,/&]|\b(?:and|or))$", prefix)
             or re.match(r"(?:[,/&]|(?:and|or)\b)", suffix)):
         return None
-    if "and" in connectors and "or" in connectors:
+    if "and" in connectors and len(connectors) > 1:
         return None
-    minimum = _minimum(prefix)
     if minimum is None and "or" in connectors:
         return 1
     return minimum
@@ -100,19 +110,19 @@ def parse_fragment(text, level):
     while start < len(hits):
         previous_end = hits[start - 1].end if start else 0
         prefix = text[previous_end:hits[start].start].strip()
-        connectors = set()
+        connectors = []
         end = start + 1
         while end < len(hits):
             separator = text[hits[end - 1].end:hits[end].start].strip()
             if separator == ",":
                 # A comma following an OR chain starts a separate requirement.
-                if "or" in connectors:
+                if connectors and connectors[-1] == "or":
                     break
             else:
                 joiner = re.fullmatch(r",?\s*(and|or)", separator)
                 if not joiner:
                     break
-                connectors.add(joiner[1])
+                connectors.append(joiner[1])
             end += 1
 
         next_start = hits[end].start if end < len(hits) else len(text)
