@@ -24,7 +24,7 @@ from analyzer.skill_taxonomy import (
 )
 from analyzer.skill_dictionary import _compile_term
 from analyzer.skill_context import classify_skills, mask_unsupported
-from analyzer.skills_extractor import get_skill_dictionary_manager
+from analyzer.skills_extractor import extract_skill_context, get_skill_dictionary_manager
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +151,24 @@ def canonical_job_skill(skill: str) -> str:
     )
 
 
+def _job_skill_context(text, has_choices):
+    if not has_choices or not text:
+        return extract_skill_context(text)
+    # Classify all mentions together so a skill name containing a cue
+    # (e.g. "Machine Learning") cannot change the status of a nearby claim.
+    aliases, trailing = choice_alias_patterns()
+    patterns = get_skill_dictionary_manager().get_patterns() + aliases
+    # Only use the looser clause-ending pattern if there is no dictionary
+    # mention. Incidental wording must not override a known negative claim.
+    recognized = {
+        name for name, variants in patterns
+        if name in trailing and any(pattern.search(text) for pattern in variants)
+    }
+    patterns.extend((name, [pattern]) for name, pattern in trailing.items()
+                    if name not in recognized)
+    return classify_skills(text, patterns)
+
+
 def match_resume_to_job(
     resume_skills: List[str],
     job_description: Optional[str],
@@ -178,7 +196,7 @@ def match_resume_to_job(
         - requirement_groups: Options, minimum, matched evidence and remaining needs.
         - has_choices: Whether any requirement allows alternative skills.
         - match_percentage: Integer percentage (0-100) combining keyword & semantic match.
-        - keyword_match_percentage: Integer percentage of exact keyword overlap.
+        - keyword_match_percentage: Weighted coverage including eligible partial credit.
         - semantic_match_percentage: Integer percentage of semantic similarity or None.
         - section_similarities: Dict mapping section names to similarity percentages.
         - total_required: Sum of the minimum counts across requirements.
@@ -282,15 +300,10 @@ def match_resume_to_job(
 
     requirements = parsed_jd["requirement_groups"]
     has_choices = any(len(group["options"]) > 1 for group in requirements)
-    patterns = get_skill_dictionary_manager().get_patterns()
-    if has_choices:
-        # Supplement the active dictionary locally. Classify all aliases together
-        # so a demonstrated mention still wins over an earlier negative claim.
-        patterns = patterns + choice_alias_patterns()
     source = resume_text or "\n".join(
         value for value in (resume_sections or {}).values() if isinstance(value, str)
     )
-    context = classify_skills(source, patterns)
+    context = _job_skill_context(source, has_choices)
     excluded = {
         canonical_job_skill(name).casefold() for name, claim in context.items()
         if claim["status"] != "demonstrated"
@@ -301,7 +314,7 @@ def match_resume_to_job(
         hit["status"] != "demonstrated" for claim in context.values() for hit in claim["evidence"]
     ):
         semantic_sections = {
-            key: mask_unsupported(value, classify_skills(value, patterns))
+            key: mask_unsupported(value, _job_skill_context(value, has_choices))
             for key, value in resume_sections.items()
         }
 
@@ -329,14 +342,15 @@ def match_resume_to_job(
 
     # An unused alternative may still be required by a different group.
     exact = set(matching)
-    open_options = {
-        name for group in requirements
+    open_groups = [
+        group for group in requirements
         if len(exact.intersection(group["options"])) < group["minimum"]
-        for name in group["options"]
-    }
+    ]
+    open_options = {name for group in open_groups for name in group["options"]}
     eligible_missing = [
         s for s in initial_missing if s in open_options and s.casefold() not in excluded
     ]
+    eligible_targets = set(eligible_missing)
     domain_related_skills = find_domain_matches(resume_skills_canonical, eligible_missing)
 
     # Perform semantic matching with graceful error handling
@@ -352,6 +366,11 @@ def match_resume_to_job(
         semantic_kwargs = {}
         if is_multilingual:
             semantic_kwargs["prefer_multilingual"] = True
+        if has_choices:
+            semantic_kwargs["all_candidates_for"] = {
+                name for group in open_groups if len(group["options"]) > 1
+                for name in group["options"] if name in eligible_targets
+            }
         semantic_result = calculate_semantic_job_match(
             resume_text=semantic_text,
             job_description=job_description,
@@ -370,7 +389,6 @@ def match_resume_to_job(
             "error_message": str(exc),
         }
 
-    eligible_targets = set(eligible_missing)
     semantically_related = []
     for item in semantic_result.get("semantically_related_skills") or []:
         target = normalize_skill(item.get("required_skill"))
@@ -385,9 +403,14 @@ def match_resume_to_job(
     semantic_sim = semantic_result.get("semantic_similarity")
     semantic_status = semantic_result.get("status", "unavailable")
     semantic_error = semantic_result.get("error_message")
+    if semantic_sim is not None and not (
+        isinstance(semantic_sim, (int, float)) and 0 <= semantic_sim <= 100
+    ):
+        semantic_sim = None
+        semantic_status = "error"
+        semantic_error = "Invalid semantic similarity percentage"
 
     groups = list(evaluate_groups(requirements, matching, semantically_related))
-    semantically_related = [item for group in groups for item in group["related"]]
     total_required = exact_matching_count = semantic_matching_count = 0
     total_weight = weighted_score = 0.0
     gaps = {"required": [], "preferred": []}
@@ -398,8 +421,12 @@ def match_resume_to_job(
         total_required += group["minimum"]
         exact_matching_count += filled
         total_weight += group["minimum"] * weight
-        partial = sum(item["similarity"] / 100 for item in group["related"])
+        partial = sum(item["similarity"] for item in group["related"]) / 100
         weighted_score += (filled + partial) * weight
+        # Preserve integer percentages in the response after scoring the raw pairs.
+        group["related"] = [
+            {**item, "similarity": round(item["similarity"])} for item in group["related"]
+        ]
         if group["gap"]:
             gaps[group["level"]].append(group["gap"])
             # Keep existing semantic accounting for single skills. A related
@@ -409,6 +436,7 @@ def match_resume_to_job(
             else:
                 final_missing.append(group["gap"])
 
+    semantically_related = [item for group in groups for item in group["related"]]
     total_matching = exact_matching_count + semantic_matching_count
     missing_required = sorted(gaps["required"], key=str.lower)
     missing_preferred = sorted(gaps["preferred"], key=str.lower)
@@ -434,6 +462,8 @@ def match_resume_to_job(
             explanation_parts.append(
                 f"Overall match averages keyword coverage and semantic similarity ({semantic_sim}%)."
             )
+        elif semantic_status == "error":
+            explanation_parts.append("Text similarity was unavailable. Only keyword coverage was used.")
         explanation_parts.append(HIRING_DISCLAIMER)
     elif resume_text is not None and semantic_sim is not None:
         # Both keyword and semantic representations are available

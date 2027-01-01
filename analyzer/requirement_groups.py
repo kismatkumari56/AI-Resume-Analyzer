@@ -4,7 +4,9 @@ import re
 from functools import lru_cache
 from typing import NamedTuple
 
-from analyzer.skill_dictionary import AMBIGUOUS_TERMS, _compile_term, _term_to_regex
+from analyzer.skill_dictionary import (
+    AMBIGUOUS_TERMS, _AFTER_AMBIGUOUS, _compile_term, _term_to_regex,
+)
 from analyzer.skill_taxonomy import SKILL_GRAPH, normalize_skill
 
 _NUMBER_WORDS = "zero one two three four five six seven eight nine ten".split()
@@ -43,9 +45,18 @@ def _vocabulary():
 
 @lru_cache(maxsize=1)
 def choice_alias_patterns():
-    """Use the parser's aliases when checking the context of resume claims."""
-    _, _, aliases = _vocabulary()
-    return [(name, [_compile_term(alias)]) for alias, name in aliases.items()]
+    """Return parser aliases and conservative patterns for ambiguous claims."""
+    _, ambiguous, aliases = _vocabulary()
+    patterns = [(name, [_compile_term(alias)]) for alias, name in aliases.items()]
+    # The dictionary expects a delimiter before ambiguous terms. A claim
+    # may instead end with one of them. Keep the trailing skill boundary.
+    trailing = {}
+    for term in ambiguous:
+        pattern = re.compile(
+            rf"(?<![\w.#+]){re.escape(term)}" + _AFTER_AMBIGUOUS, re.I | re.M
+        )
+        trailing[normalize_skill(aliases.get(term, term))] = pattern
+    return patterns, trailing
 
 
 def _skill_spans(text):
@@ -190,23 +201,35 @@ def evaluate_groups(groups, matching, related):
     demonstrate an explicit choice. Keep unresolved choices actionable.
     """
     exact = set(matching)
-    by_option = {item["required_skill"]: item for item in related}
+    by_option = {}
+    for item in related:
+        by_option.setdefault(item["required_skill"], []).append(item)
+
     for group in groups:
         options = group["options"]
         minimum = group["minimum"]
         matched = [name for name in options if name in exact]
         unmatched = [name for name in options if name not in exact]
         needed = max(0, minimum - len(matched))
-        candidates = [by_option[name] for name in unmatched if name in by_option]
-        used = {normalize_skill(name) for name in matched}
+        order = {name: index for index, name in enumerate(unmatched)}
+        candidates = [item for name in unmatched for item in by_option.get(name, ())]
+        # Prefer the highest similarity, then JD order and canonical skill name.
+        candidates.sort(key=lambda item: (
+            -item["similarity"], order[item["required_skill"]], item["matched_skill"].casefold()
+        ))
+        used = set(matched)
+        credited = set()
         partial = []
-        for item in sorted(candidates, key=lambda m: m["similarity"], reverse=True):
+        for item in candidates:
             if len(partial) == needed:
                 break
-            evidence = normalize_skill(item["matched_skill"])
-            if evidence not in used:
-                partial.append(item)
-                used.add(evidence)
+            target = item["required_skill"]
+            evidence = item["matched_skill"]
+            if target in credited or evidence in used:
+                continue
+            partial.append(item)
+            credited.add(target)
+            used.add(evidence)
 
         yield {
             **group,

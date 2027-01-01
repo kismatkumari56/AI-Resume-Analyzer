@@ -372,6 +372,8 @@ def identify_semantically_related_skills(
     candidate_skills: List[str],
     threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
     model=None,
+    *,
+    all_candidates_for: Optional[Set[str]] = None,
 ) -> List[Dict]:
     """Identify semantically related skills between missing job requirements and resume skills.
 
@@ -383,6 +385,8 @@ def identify_semantically_related_skills(
         candidate_skills: List of skills extracted from the candidate's resume.
         threshold: Minimum cosine similarity score (0.0 to 1.0) to qualify as related.
         model: Optional SentenceTransformer instance.
+        all_candidates_for: Choice targets that need every qualifying pair at
+            full precision. Other targets retain their single best match.
 
     Returns:
         List of dictionaries with keys:
@@ -418,13 +422,23 @@ def identify_semantically_related_skills(
 
             best_sim = -1.0
             best_cand = None
+            keep_all = all_candidates_for and req in all_candidates_for
 
             for cand_name, cand_emb in zip(valid_candidates, candidate_embeddings):
                 sim = compute_cosine_similarity(req_emb, cand_emb)
                 # Combine embedding similarity with recognized domain priors
                 prior = _domain_semantic_prior(req, cand_name)
                 combined_sim = max(float(sim), prior)
-                if combined_sim > best_sim:
+                # The best candidate may already have filled a different slot
+                # in this choice. Reuse these comparisons rather than rerun NLP.
+                if keep_all:
+                    if combined_sim >= threshold:
+                        related.append({
+                            "required_skill": req,
+                            "matched_skill": cand_name,
+                            "similarity": combined_sim * 100,
+                        })
+                elif combined_sim > best_sim:
                     best_sim = combined_sim
                     best_cand = cand_name
 
@@ -451,6 +465,8 @@ def calculate_semantic_job_match(
     missing_skills: Optional[List[str]] = None,
     model=None,
     prefer_multilingual: bool = False,
+    *,
+    all_candidates_for: Optional[Set[str]] = None,
 ) -> Dict:
     """Perform comprehensive semantic matching between resume and job description.
 
@@ -461,6 +477,7 @@ def calculate_semantic_job_match(
         resume_skills: List of detected candidate skills.
         missing_skills: Required skills missing by exact keyword matching.
         model: Optional SentenceTransformer instance.
+        all_candidates_for: Unresolved choice targets needing distinct evidence.
 
     Returns:
         Dictionary containing:
@@ -533,6 +550,7 @@ def calculate_semantic_job_match(
             missing_skills or [],
             resume_skills or [],
             model=active_model,
+            all_candidates_for=all_candidates_for,
         )
 
         return {

@@ -278,6 +278,12 @@ def test_empty_results_have_consistent_choice_and_count_fields(jd, present):
     ("I plan to learn Kube", "Kube", "Kubernetes"),
     ("I could use psql", "psql", "PostgreSQL"),
     ("No experience with K8s", "K8s", "Kubernetes"),
+    ("I could use Node.", "Node", "Node.js"),
+    ("I might try Node.", "Node", "Node.js"),
+    ("I have never tried R.", "R", "R"),
+    ("I plan to learn Go. We go to market.", "Go", "Go"),
+    ("I plan to learn C.", "C", "C"),
+    ("No experience with C. Vitamin C.", "C", "C"),
 ])
 def test_alias_exclusions_apply_to_both_sides_of_semantic_matches(claim, alias, skill):
     # Even a provider returning excluded evidence must not restore it.
@@ -294,8 +300,8 @@ def test_alias_exclusions_apply_to_both_sides_of_semantic_matches(claim, alias, 
     sent = semantic.call_args.kwargs
     assert sent["resume_skills"] == ["Git"]
     assert sent["missing_skills"] == ["Docker"]
-    assert alias not in sent["resume_text"]
-    assert alias not in sent["resume_sections"]["skills"]
+    assert alias not in sent["resume_text"].split(".")[0]
+    assert alias not in sent["resume_sections"]["skills"].split(".")[0]
     assert result["matching_skills"] == result["semantically_related_skills"] == []
     assert result["keyword_match_percentage"] == 0
     assert result["missing_skills"] == [f"{skill} or Docker"]
@@ -309,6 +315,14 @@ def test_demonstrated_alias_wins_and_only_counts_once(no_embeddings):
     assert result["matching_skills"] == ["Kubernetes"]
     assert result["keyword_match_percentage"] == 50
     assert result["missing_skills"] == ["Docker or Git"]
+
+
+def test_skill_names_do_not_create_false_learning_cues(no_embeddings):
+    result = match_resume_to_job(
+        ["Go"], "Go or Rust", resume_text="Machine Learning developer who used Go."
+    )
+    assert result["matching_skills"] == ["Go"]
+    assert result["keyword_match_percentage"] == 100
 
 
 def test_surplus_evidence_is_listed_without_raising_the_requested_count(no_embeddings):
@@ -460,6 +474,17 @@ def test_invalid_similarity_cannot_distort_choice_credit(invalid):
         result = match_resume_to_job(["MySQL"], "SQL or Git")
     assert result["semantically_related_skills"] == []
     assert result["keyword_match_percentage"] == result["match_percentage"] == 0
+
+
+@pytest.mark.parametrize("invalid", [-5, 105, float("nan")])
+def test_invalid_text_similarity_falls_back_to_keyword_score(invalid):
+    with patch("analyzer.job_matcher.calculate_semantic_job_match", return_value={
+        "status": "available", "semantic_similarity": invalid,
+    }):
+        result = match_resume_to_job(["Git"], "Git or SQL", resume_text="Git")
+    assert result["semantic_status"] == "error"
+    assert result["semantic_match_percentage"] is None
+    assert result["keyword_match_percentage"] == result["match_percentage"] == 100
 
 
 def test_real_tfidf_preserves_keyword_and_similarity_scores(monkeypatch):
