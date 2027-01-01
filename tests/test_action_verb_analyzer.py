@@ -170,6 +170,37 @@ class TestVaguePhrasesAndSentenceSuggestions(unittest.TestCase):
         cloud_sug = cloud_res["sentence_suggestions"][0]["suggested_alternatives"]
         self.assertTrue(any(v in ["deployed", "automated", "orchestrated", "scaled"] for v in cloud_sug))
 
+    def test_vague_phrase_matching_uses_word_boundaries(self):
+        non_vague_sentences = [
+            "Focused on building scalable REST APIs using Python and Flask.",
+            "Reused existing React components across the analytics dashboard.",
+            "Candidate built a distributed task queue with Redis and Celery.",
+            "Overused legacy endpoints were deprecated during the rewrite.",
+        ]
+        for sentence in non_vague_sentences:
+            with self.subTest(sentence=sentence):
+                result = analyze_action_verbs(sentence)
+                self.assertFalse(result["has_vague_verbs"])
+                self.assertEqual(
+                    [s for s in result["sentence_suggestions"] if s["issue_type"] == "vague"],
+                    [],
+                )
+
+        vague_cases = [
+            ("Used Python and Flask to build scalable REST APIs.", "used"),
+            ("Did manual regression testing for release builds.", "did"),
+            ("Responsible for leading backend deployments.", "responsible for"),
+        ]
+        for sentence, expected_phrase in vague_cases:
+            with self.subTest(sentence=sentence):
+                result = analyze_action_verbs(sentence)
+                self.assertTrue(result["has_vague_verbs"])
+                vague_suggestions = [
+                    s for s in result["sentence_suggestions"] if s["issue_type"] == "vague"
+                ]
+                self.assertEqual(len(vague_suggestions), 1)
+                self.assertEqual(vague_suggestions[0]["verb"], expected_phrase)
+
 
 class TestOriginalResumePreservation(unittest.TestCase):
     """Verify that the original resume text is never altered."""
