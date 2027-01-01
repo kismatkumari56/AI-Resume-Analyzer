@@ -541,6 +541,20 @@ def test_keyword_tips_distinguish_choices_from_independent_gaps(
     assert any("Java" in tip for tip in keywords["tips"]) == advise_java
 
 
+@pytest.mark.parametrize("jd, evidence, unused", [
+    ("Google Cloud Platform or Azure", "Azure", "Google Cloud"),
+    ("Python or Java. Benefits: Docker or AWS", "Python", "Docker"),
+])
+def test_literal_words_outside_open_requirements_do_not_become_advice(
+        client, jd, evidence, unused):
+    data = client.post("/api/v1/analyze", json={
+        "resume_text": "Skills\n" + evidence, "job_description": jd,
+    }).get_json()["data"]
+    assert data["job_match"]["missing_skills"] == []
+    assert unused in [item["keyword"] for item in data["keywords"]["job_match"]["missing"]]
+    assert all(unused not in tip for tip in data["keywords"]["tips"])
+
+
 @pytest.mark.parametrize("skills, requirement, gap, matched, remaining, hours", [
     pytest.param("SQL", "Python or Java", "Python or Java", [], 1, 12, id="A4"),
     pytest.param("Python", "At least two of Python, Java, SQL",
@@ -642,7 +656,7 @@ def test_api_and_pdf_upload_agree_on_satisfied_choice(client):
                  "1 / 2 (50%)", None, id="A1"),
     pytest.param("Python or Java", "Python, Java", "Python or Java — Met by Python, Java",
                  "2 / 2 (100%)", None, id="A3"),
-    pytest.param("Python or Java", "SQL", "Python or Java — Choose Python or Java",
+    pytest.param("Python or Java", "SQL", "Choose Python or Java",
                  "0 / 2 (0%)", "Python or Java", id="A4"),
     pytest.param("At least two of Python, Java, SQL", "Python",
                  "2 of Python, Java, SQL — Found Python — Choose Java or SQL",
@@ -657,6 +671,8 @@ def test_html_separates_literal_presence_from_requirement_credit(
     card = html.split("<h2>Job Description Match</h2>", 1)[1].split("</section>", 1)[0]
     text = " ".join(unescape(re.sub(r"<[^>]+>", "", card)).split())
     assert text.count(phrase) == 1
+    if jd == "Python or Java":
+        assert text.count(jd) == 1
     assert "Required" in text and "Weighted skill coverage" in text
     assert "Missing Skills (" not in text and "Matching Skills (" not in text
     assert card.count("does not represent guaranteed hiring probability") == 1
