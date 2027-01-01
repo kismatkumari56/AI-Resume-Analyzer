@@ -224,7 +224,7 @@ def analyze_action_verbs(
         # Check for vague phrases first
         found_vague = False
         for vague_phrase, default_alts in VAGUE_VERBS_MAP.items():
-            if vague_phrase in first_few_words or sentence_lower.startswith(vague_phrase):
+            if re.search(rf"\b{re.escape(vague_phrase)}\b", first_few_words):
                 context_alts = _get_contextual_alternatives(sentence, default_alts)
                 key = (sentence, vague_phrase)
                 if key not in seen_sentence_keys:
