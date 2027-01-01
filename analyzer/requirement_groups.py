@@ -27,16 +27,25 @@ def _vocabulary():
     from analyzer.job_matcher import JOB_SKILLS, SKILL_ALIASES
 
     # Short abbreviations must be explicitly enabled by the job matcher.
-    terms = {name.lower() for name in JOB_SKILLS} | SKILL_ALIASES.keys()
-    for skill in JOB_SKILLS:
-        terms.update(alias for alias in SKILL_GRAPH.get(skill, {}).get("aliases", [])
-                     if len(alias) > 2)
+    aliases = {
+        alias: skill for skill in JOB_SKILLS
+        for alias in SKILL_GRAPH.get(skill, {}).get("aliases", []) if len(alias) > 2
+    }
+    aliases.update(SKILL_ALIASES)
+    terms = {name.lower() for name in JOB_SKILLS} | aliases.keys()
 
     # Longest first keeps multiword and dotted aliases in a single span.
     names = "|".join(_term_to_regex(s) for s in sorted(terms, key=len, reverse=True))
     pattern = re.compile(r"(?<![\w.#+])(?:" + names + r")(?![\w#+]|\.\w)")
     ambiguous = {term: _compile_term(term) for term in AMBIGUOUS_TERMS & terms}
-    return pattern, ambiguous, SKILL_ALIASES
+    return pattern, ambiguous, aliases
+
+
+@lru_cache(maxsize=1)
+def choice_alias_patterns():
+    """Use the parser's aliases when checking the context of resume claims."""
+    _, _, aliases = _vocabulary()
+    return [(name, [_compile_term(alias)]) for alias, name in aliases.items()]
 
 
 def _skill_spans(text):
