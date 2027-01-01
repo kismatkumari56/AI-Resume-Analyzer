@@ -48,6 +48,23 @@ ROLE_DEVOPS = {
 
 class TestMultiRolePortfolioMatcher(unittest.TestCase):
 
+    def test_portfolio_pdf_labels_weighted_coverage_only_for_choices(self):
+        roles = [
+            {
+                "role_name": "Backend",
+                "job_description": "Required: Python or Java. Preferred: Two of Git, Docker, SQL",
+            },
+            {"role_name": "Data", "job_description": "SQL and Git"},
+        ]
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=None):
+            result = compare_resume_to_roles(["Java", "SQL"], roles)
+        reader = PdfReader(io.BytesIO(build_multi_role_pdf(result)))
+        text = " ".join(page.extract_text() or "" for page in reader.pages)
+        text = " ".join(text.split())
+        self.assertIn("Weighted skill coverage: 75%", text)
+        self.assertIn("2 of 3 skill requirements met directly", text)
+        self.assertIn("Keyword: 50%", text)
+
     def test_role_summary_counts_remaining_skills_instead_of_gap_labels(self):
         role = {"role_name": "Platform", "job_description": "Any 2 of Git, Docker, AWS"}
         with patch("analyzer.semantic_matcher.get_embedding_model", return_value=None):

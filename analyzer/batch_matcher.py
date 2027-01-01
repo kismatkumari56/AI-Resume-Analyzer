@@ -476,6 +476,7 @@ def build_multi_role_pdf(multi_role_data: Dict[str, Any], resume_score: Optional
         _pdf_write(pdf, "No target roles were evaluated.")
     else:
         for role in ranked_roles:
+            coverage_label = "Weighted skill coverage" if role.get("has_choices") else "Keyword"
             sem_str = (
                 f", Semantic: {role['semantic_match_percentage']}%"
                 if role.get("semantic_match_percentage") is not None
@@ -484,7 +485,7 @@ def build_multi_role_pdf(multi_role_data: Dict[str, Any], resume_score: Optional
             _pdf_write(
                 pdf,
                 f"#{role['rank']} {role['role_name']} — {role['match_percentage']}% Overall "
-                f"(Keyword: {role['keyword_match_percentage']}%{sem_str}) | "
+                f"({coverage_label}: {role['keyword_match_percentage']}%{sem_str}) | "
                 f"{role['fit_tier']} | {role['upskilling_effort']}"
             )
             if role.get("missing_skills"):
