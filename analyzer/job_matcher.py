@@ -9,6 +9,7 @@ import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple
 
+from analyzer.requirement_groups import evaluate_groups
 from analyzer.semantic_matcher import (
     DEFAULT_SEMANTIC_THRESHOLD,
     calculate_semantic_job_match,
@@ -172,14 +173,15 @@ def match_resume_to_job(
         Structured dictionary containing:
         - matching_skills: List of skills found directly in both resume and job.
         - semantically_related_skills: List of skills matched via semantic similarity.
-        - missing_skills: List of required skills missing from the resume.
-        - required_skills: List of all unique skills required by the job.
+        - missing_skills: Individual gaps or one choice per unresolved group.
+        - required_skills: Inventory of all recognized skills, including alternatives.
+        - requirement_groups: Options, minimum, matched evidence and remaining needs.
         - match_percentage: Integer percentage (0-100) combining keyword & semantic match.
         - keyword_match_percentage: Integer percentage of exact keyword overlap.
         - semantic_match_percentage: Integer percentage of semantic similarity or None.
         - section_similarities: Dict mapping section names to similarity percentages.
-        - total_required: Total count of unique required skills.
-        - total_matching: Total count of directly matching skills.
+        - total_required: Sum of the minimum counts across requirements.
+        - total_matching: Filled requirements, capped at each group's minimum.
         - has_job_description: Boolean indicating if a non-empty JD was provided.
         - explanation: Transparent explanation of the calculation formula and breakdown.
         - disclaimer: Notice that scores are alignment metrics, not hiring guarantees.
@@ -189,6 +191,7 @@ def match_resume_to_job(
 
     if is_empty_jd:
         return {
+            "requirement_groups": [],
             "matching_skills": [],
             "semantically_related_skills": [],
             "domain_related_skills": [],
@@ -243,6 +246,7 @@ def match_resume_to_job(
         )
 
         return {
+            "requirement_groups": [],
             "matching_skills": [],
             "exact_matching_skills": [],
             "semantically_related_skills": [],
@@ -306,28 +310,12 @@ def match_resume_to_job(
             matching.append(req)
         else:
             initial_missing.append(req)
-    # Preserve required/preferred weighting after taxonomy-aware matching.
     matching_required = [s for s in must_have_skills if s in matching]
-    missing_required = [s for s in must_have_skills if s in initial_missing]
     matching_preferred = [s for s in nice_to_have_skills if s in matching]
-    missing_preferred = [s for s in nice_to_have_skills if s in initial_missing]
 
     # Identify domain-hierarchy matches (e.g. PyTorch -> Deep Learning, PostgreSQL -> SQL)
     eligible_missing = [s for s in initial_missing if canonical_job_skill(s).casefold() not in excluded]
     domain_related_skills = find_domain_matches(resume_skills_canonical, eligible_missing)
-
-    total_required = len(required)
-    total_matching = len(matching)
-
-    total_weight = (
-        len(must_have_skills) * REQUIRED_SKILL_WEIGHT
-        + len(nice_to_have_skills) * PREFERRED_SKILL_WEIGHT
-    )
-    matched_weight = (
-        len(matching_required) * REQUIRED_SKILL_WEIGHT
-        + len(matching_preferred) * PREFERRED_SKILL_WEIGHT
-    )
-    exact_matching_count = len(matching)
 
     # Perform semantic matching with graceful error handling
     semantic_result = {
@@ -369,21 +357,34 @@ def match_resume_to_job(
     semantic_status = semantic_result.get("status", "unavailable")
     semantic_error = semantic_result.get("error_message")
 
-    # Filter out semantically related skills from missing list
-    related_req_names = {r["required_skill"].lower() for r in semantically_related}
-    final_missing = [m for m in initial_missing if m.lower() not in related_req_names]
+    groups = list(evaluate_groups(parsed_jd["requirement_groups"], matching, semantically_related))
+    semantically_related = [item for group in groups for item in group["related"]]
+    has_choices = any(len(group["options"]) > 1 for group in groups)
+    total_required = exact_matching_count = semantic_matching_count = 0
+    total_weight = weighted_score = 0.0
+    gaps = {"required": [], "preferred": []}
+    final_missing = []
+    for group in groups:
+        weight = REQUIRED_SKILL_WEIGHT if group["level"] == "required" else PREFERRED_SKILL_WEIGHT
+        filled = group["minimum"] - group["remaining"]
+        total_required += group["minimum"]
+        exact_matching_count += filled
+        total_weight += group["minimum"] * weight
+        partial = sum(item["similarity"] / 100 for item in group["related"])
+        weighted_score += (filled + partial) * weight
+        if group["gap"]:
+            gaps[group["level"]].append(group["gap"])
+            # Keep existing semantic accounting for single skills. A related
+            # skill is not enough to select an option on the applicant's behalf.
+            if len(group["options"]) == 1 and group["related"]:
+                semantic_matching_count += 1
+            else:
+                final_missing.append(group["gap"])
 
-    # Accounting consistency: total_matching includes both exact and semantically related skills
-    semantic_matching_count = len(semantically_related)
     total_matching = exact_matching_count + semantic_matching_count
-
-    # Give semantic matches partial credit using the same requirement weights.
-    weighted_score = matched_weight + sum(
-        (s.get("similarity", 60) / 100.0)
-        * (REQUIRED_SKILL_WEIGHT if s["required_skill"] in must_have_skills
-           else PREFERRED_SKILL_WEIGHT)
-        for s in semantically_related
-    )
+    missing_required = sorted(gaps["required"], key=str.lower)
+    missing_preferred = sorted(gaps["preferred"], key=str.lower)
+    final_missing.sort(key=str.lower)
     keyword_percentage = (
         round((weighted_score / total_weight) * 100)
         if total_weight > 0
@@ -391,7 +392,22 @@ def match_resume_to_job(
     )
 
     # Calculate combined match percentage and explanation
-    if resume_text is not None and semantic_sim is not None:
+    if has_choices:
+        match_percentage = keyword_percentage
+        explanation_parts = [
+            f"{exact_matching_count} of {total_required} skill requirements met directly. "
+            f"Weighted keyword match is {keyword_percentage}%. "
+            "Each choice counts only up to its requested minimum."
+        ]
+        if semantically_related:
+            explanation_parts.append("Related skills receive partial credit.")
+        if resume_text is not None and semantic_sim is not None:
+            match_percentage = round(0.5 * keyword_percentage + 0.5 * semantic_sim)
+            explanation_parts.append(
+                f"Overall match averages keyword coverage and semantic similarity ({semantic_sim}%)."
+            )
+        explanation_parts.append(HIRING_DISCLAIMER)
+    elif resume_text is not None and semantic_sim is not None:
         # Both keyword and semantic representations are available
         combined_percentage = round(0.5 * keyword_percentage + 0.5 * semantic_sim)
         match_percentage = combined_percentage
@@ -453,7 +469,7 @@ def match_resume_to_job(
 
         explanation_parts.append(HIRING_DISCLAIMER)
 
-    if nice_to_have_skills and resume_text is not None and semantic_sim is not None:
+    if not has_choices and nice_to_have_skills and resume_text is not None and semantic_sim is not None:
         explanation_parts.insert(
             1,
             f"Weighted breakdown prioritizes must-have skills ({len(matching_required)}/{len(must_have_skills)} matched) "
@@ -463,6 +479,8 @@ def match_resume_to_job(
     explanation = " ".join(explanation_parts)
 
     return {
+        "requirement_groups": groups,
+        "has_choices": has_choices,
         "matching_skills": matching,
         "exact_matching_skills": matching,
         "semantically_related_skills": semantically_related,

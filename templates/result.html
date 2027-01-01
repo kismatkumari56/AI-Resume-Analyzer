@@ -1414,7 +1414,8 @@
 
         <p class="ats-rating">
             <strong>{{ job_match.match_percentage }}% Match</strong>
-            &middot; {{ job_match.total_matching }} of {{ job_match.total_required }} Required Skills
+            &middot; {{ job_match.total_matching }} of {{ job_match.total_required }}
+            {{ "Skill Requirements" if job_match.has_choices else "Required Skills" }}
             {% if job_match.semantic_match_percentage is not none %}
                 &middot; {{ job_match.semantic_match_percentage }}% Semantic Similarity
             {% endif %}
@@ -1478,6 +1479,27 @@
         {% endfor %}
         {% endif %}
 
+        {% if job_match.has_choices %}
+        <h3 class="ats-subheading">Skill requirements</h3>
+        <ul class="suggestions-list">
+            {% for group in job_match.requirement_groups %}
+            <li>
+                <strong>{{ group.label }}</strong> ({{ group.level }})
+                {% if not group.remaining %}
+                    &mdash; Met by {{ group.matched|join(", ") }}
+                {% elif group.options|length > 1 %}
+                    {% if group.matched %}&mdash; Found {{ group.matched|join(", ") }}{% endif %}
+                    &mdash; Choose {{ group.gap }}
+                {% elif group.related %}
+                    &mdash; Related experience with {{ group.related[0].matched_skill }}
+                {% else %}
+                    &mdash; No match found
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+
         <h3 class="ats-subheading">Matching Skills ({{ job_match.matching_skills|length }})</h3>
         {% if job_match.matching_skills %}
             <div class="skill-list">
@@ -1507,7 +1529,9 @@
                 {% endfor %}
             </div>
         {% else %}
-            {% if job_match.total_required > 0 %}
+            {% if job_match.has_choices %}
+                <p class="ats-note">No outstanding skill requirements for this role.</p>
+            {% elif job_match.total_required > 0 %}
                 <p class="ats-note">Great job! Your resume covers all detected skills for this role.</p>
             {% else %}
                 <p class="ats-note">No specific technical skill requirements were found in the job description.</p>
@@ -1528,7 +1552,7 @@
         </div>
         {% endif %}
 
-        {% if job_match.nice_to_have_skills %}
+        {% if job_match.nice_to_have_skills and not job_match.has_choices %}
         <p class="ats-note">
             <strong>Weighted Priority:</strong>
             Must-Have Skills Matched: {{ job_match.matching_required_skills|length }} / {{ job_match.must_have_skills|length }}

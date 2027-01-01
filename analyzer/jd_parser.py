@@ -14,6 +14,8 @@ Filters out company EEO/benefits boilerplate and handles varied formatting
 import re
 from typing import Any, Dict, List, Optional, Set
 
+from analyzer.requirement_groups import parse_fragment, unique_groups
+
 # Weighting constants used for weighted match scoring
 REQUIRED_SKILL_WEIGHT = 2.0
 PREFERRED_SKILL_WEIGHT = 1.0
@@ -67,7 +69,7 @@ INLINE_PREFERRED_RE = re.compile(
 INLINE_REQUIRED_RE = re.compile(
     r"\b(?:must[- ]have|required|mandatory|essential|"
     r"(?:strong\s+)?proficiency\s+in|expertise\s+in|"
-    r"minimum\s+\d+|at\s+least\s+\d+|proven\s+experience\s+(?:in|with)|"
+    r"(?:minimum|at\s+least)\s+\d+\b(?!\s+of\b)|proven\s+experience\s+(?:in|with)|"
     r"hands-on\s+experience\s+(?:in|with)|seeking\s+.*proficient\s+in)\b",
     re.IGNORECASE,
 )
@@ -109,28 +111,6 @@ SENIORITY_PATTERNS = [
     (re.compile(r"\b(?:mid[- ]level|intermediate)\b", re.IGNORECASE), "Mid-Level"),
     (re.compile(r"\b(?:intern(?:ship)?|entry[- ]level|junior|jr\.?|fresher|new\s+grad(?:uate)?|graduate\s+engineer)\b", re.IGNORECASE), "Entry-Level / Junior"),
 ]
-
-
-def _extract_skills_from_fragment(text: str) -> List[str]:
-    """Extract canonical skills from a JD line or clause."""
-    if not text or not text.strip():
-        return []
-    from analyzer.job_matcher import JOB_SKILLS, SKILL_ALIASES
-
-    text_lower = text.lower()
-    found: Set[str] = set()
-
-    for skill in JOB_SKILLS:
-        pattern = r"(?<![\w#+])" + re.escape(skill.lower()) + r"(?![\w#+])"
-        if re.search(pattern, text_lower):
-            found.add(skill)
-
-    for alias, canonical_name in SKILL_ALIASES.items():
-        pattern = r"(?<![\w#+])" + re.escape(alias) + r"(?![\w#+])"
-        if re.search(pattern, text_lower):
-            found.add(canonical_name)
-
-    return sorted(found, key=lambda s: s.lower())
 
 
 def _clean_heading_candidate(line: str) -> str:
@@ -234,6 +214,7 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
         - required_skills: sorted list of canonical must-have skills
         - preferred_skills: sorted list of canonical nice-to-have skills
         - all_skills: sorted union of required_skills and preferred_skills
+        - requirement_groups: skills that can satisfy each requirement and minimum counts
         - min_experience_years: int or None
         - education_requirements: list of degree requirement strings
         - seniority_level: inferred seniority classification
@@ -245,6 +226,7 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
             "required_skills": [],
             "preferred_skills": [],
             "all_skills": [],
+            "requirement_groups": [],
             "min_experience_years": None,
             "education_requirements": [],
             "seniority_level": "Unspecified",
@@ -255,8 +237,7 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
     section_tags: List[str] = []
     current_section = "required"  # default baseline for unlabeled JD sections
 
-    required_set: Set[str] = set()
-    preferred_set: Set[str] = set()
+    groups = []
     saw_explicit_preferred = False
 
     for line in lines:
@@ -288,11 +269,11 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
             if PREFERRED_HEADING_RE.match(prefix_label):
                 saw_explicit_preferred = True
                 section_tags.append("preferred")
-                preferred_set.update(_extract_skills_from_fragment(rest_text))
+                groups.extend(parse_fragment(rest_text, "preferred"))
                 continue
             if REQUIRED_HEADING_RE.match(prefix_label):
                 section_tags.append("required")
-                required_set.update(_extract_skills_from_fragment(rest_text))
+                groups.extend(parse_fragment(rest_text, "required"))
                 continue
 
         if current_section == "boilerplate" or BOILERPLATE_LINE_RE.search(line):
@@ -303,22 +284,16 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
 
         # Evaluate clauses within the line for inline preferred vs required cues
         for clause in _split_inline_clauses(line):
-            clause_skills = _extract_skills_from_fragment(clause)
-            if not clause_skills:
-                continue
-
             has_pref_cue = bool(INLINE_PREFERRED_RE.search(clause))
             has_req_cue = bool(INLINE_REQUIRED_RE.search(clause))
 
-            if has_pref_cue and not has_req_cue:
-                saw_explicit_preferred = True
-                preferred_set.update(clause_skills)
-            elif current_section == "preferred" and not has_req_cue:
-                preferred_set.update(clause_skills)
-            else:
-                required_set.update(clause_skills)
+            preferred = (has_pref_cue or current_section == "preferred") and not has_req_cue
+            groups.extend(parse_fragment(clause, "preferred" if preferred else "required"))
 
     # Required skills always take precedence over preferred duplicates
+    groups = unique_groups(groups)
+    required_set = {s for g in groups if g["level"] == "required" for s in g["options"]}
+    preferred_set = {s for g in groups if g["level"] == "preferred" for s in g["options"]}
     preferred_only = preferred_set - required_set
 
     required_skills = sorted(required_set, key=lambda s: s.lower())
@@ -336,8 +311,9 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
         "required_skills": required_skills,
         "preferred_skills": preferred_skills,
         "all_skills": all_skills,
+        "requirement_groups": groups,
         "min_experience_years": min_experience_years,
         "education_requirements": education_requirements,
         "seniority_level": seniority_level,
-        "has_explicit_distinction": saw_explicit_preferred,
+        "has_explicit_distinction": saw_explicit_preferred or bool(preferred_set),
     }
