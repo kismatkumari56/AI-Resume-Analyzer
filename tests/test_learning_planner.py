@@ -1,12 +1,107 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from app import app
+from analyzer.job_matcher import match_resume_to_job
 from analyzer.learning_planner import (
+    CATEGORY_HOURS,
     build_learning_plan,
     export_learning_plan_json,
     export_learning_plan_markdown,
 )
+from analyzer.roadmap_generator import generate_roadmap
+
+
+@patch("analyzer.semantic_matcher.get_embedding_model", return_value=None)
+class ChoicePlanningTests(unittest.TestCase):
+    def plan(self, skills, jd, weeks=None):
+        match = match_resume_to_job(skills, jd)
+        return build_learning_plan(
+            match["missing_skills"], jd, weeks, requirement_groups=match["requirement_groups"]
+        )
+
+    def test_satisfied_choices_schedule_no_work(self, _model):
+        for skills, jd in [(["Python"], "Python or Java"),
+                           (["Python", "SQL"], "Two of Python, Java, SQL")]:
+            with self.subTest(jd=jd):
+                plan = self.plan(skills, jd)
+                self.assertFalse(plan["has_gaps"])
+                self.assertEqual(plan["weeks"], [])
+                self.assertEqual(plan["prioritized_skills"], [])
+                self.assertEqual(plan["total_estimated_hours"], 0)
+
+    def test_partial_choice_excludes_known_skills_and_uses_category_hours(self, _model):
+        jd = "Preferred: Two of JS, JavaScript, Java, SQL"
+        plan = self.plan(["JS"], jd, 8)
+        item, = plan["prioritized_skills"]
+        self.assertEqual(item["level"], "preferred")
+        self.assertEqual(item["options"], ["Java", "SQL"])
+        self.assertEqual(item["remaining"], 1)
+        self.assertEqual(item["estimated_hours"], CATEGORY_HOURS["Databases"])
+        self.assertTrue(item["is_minimum_estimate"])
+        self.assertEqual(len(plan["weeks"]), 8)
+        self.assertEqual([s for w in plan["weeks"] for s in w["skills"]], [item])
+        self.assertEqual(sum(w["estimated_hours"] for w in plan["weeks"]),
+                         plan["total_estimated_hours"])
+        self.assertNotIn("JavaScript", export_learning_plan_markdown(plan))
+        self.assertIn("minimum", plan["summary"].lower())
+
+    def test_minimum_estimate_uses_cheapest_distinct_options_after_matches(self, _model):
+        jd = "Any 3 of SQL, Java, Docker, Git, Communication"
+        hours = {"Databases": 1, "Programming Languages": 19,
+                 "Cloud & DevOps": 7, "Soft Skills": 3}
+        with patch.dict(CATEGORY_HOURS, hours):
+            plan = self.plan(["SQL"], jd)
+        item, = plan["prioritized_skills"]
+        self.assertEqual(item["options"], ["Java", "Docker", "Git", "Communication"])
+        self.assertEqual(item["remaining"], 2)
+        self.assertEqual(item["estimated_hours"], 10)
+        self.assertEqual(plan["total_skills"], 2)
+        self.assertIn("Choose 2 of Java, Docker, Git, Communication", item["action"])
+        self.assertIn("minimum", export_learning_plan_markdown(plan).lower())
+        self.assertEqual(json.loads(export_learning_plan_json(plan)), plan)
+
+    def test_independent_skill_keeps_its_legacy_estimate(self, _model):
+        jd = "Required: SQL and (Python or Java)"
+        plan = self.plan(["Python"], jd)
+        self.assertEqual(plan, build_learning_plan(["SQL"], jd))
+        self.assertEqual(self.plan([], "Required: SQL and Java"),
+                         build_learning_plan(["Java", "SQL"], "Required: SQL and Java"))
+
+    def test_gaps_are_structured_even_when_labels_change(self, _model):
+        match = match_resume_to_job([], "Required: Git or Docker. Preferred: Java or SQL")
+        groups = match["requirement_groups"]
+        for group in groups:
+            group["gap"] = "Display text"
+        with patch("analyzer.jd_parser.parse_job_description", side_effect=AssertionError):
+            plan = build_learning_plan(["Display text"], requirement_groups=groups)
+        required, preferred = plan["prioritized_skills"]
+        self.assertEqual(required["options"], ["Git", "Docker"])
+        self.assertEqual(preferred["options"], ["Java", "SQL"])
+        self.assertGreater(required["impact_score"], preferred["impact_score"])
+
+    def test_semantic_single_and_unresolved_choice_keep_separate_rules(self, _model):
+        rows = [
+            {"required_skill": "Docker", "matched_skill": "Kubernetes", "similarity": 85},
+            {"required_skill": "Azure", "matched_skill": "AWS", "similarity": 85},
+        ]
+        jd = "Required: Docker and (Azure or GCP)"
+        with patch("analyzer.job_matcher.calculate_semantic_job_match",
+                   return_value={"semantically_related_skills": rows}):
+            plan = self.plan(["K8s", "AWS"], jd)
+        item, = plan["prioritized_skills"]
+        self.assertEqual(item["options"], ["Azure", "GCP"])
+        self.assertEqual(item["remaining"], 1)
+
+    def test_roadmap_distinguishes_job_choices_from_role_training(self, _model):
+        match = match_resume_to_job(["Python"], "Two of Python, Java, SQL")
+        gap = {"missing_skills": [{"skill": "Docker", "priority": "High"}]}
+        tasks = generate_roadmap(70, job_match=match, skill_gap=gap)["all_tasks"]
+        job, = [t for t in tasks if t["category"] == "Job Alignment"]
+        self.assertIn("Choose one of Java or SQL", job["description"])
+        self.assertNotIn("Python", job["description"])
+        self.assertTrue(any("Docker" in task["title"] for task in tasks))
 
 
 class LearningPlannerTests(unittest.TestCase):

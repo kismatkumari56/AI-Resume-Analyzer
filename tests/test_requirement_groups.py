@@ -1,6 +1,7 @@
 """Offline regressions for alternatives in job descriptions (issue #215)."""
 
 import io
+import json
 from unittest.mock import patch
 
 import pytest
@@ -538,19 +539,22 @@ def test_keyword_tips_distinguish_choices_from_independent_gaps(
     assert any("Java" in tip for tip in keywords["tips"]) == advise_java
 
 
-@pytest.mark.parametrize("skills, requirement, gap, matched", [
-    pytest.param("SQL", "Python or Java", "Python or Java", [], id="A4"),
+@pytest.mark.parametrize("skills, requirement, gap, matched, remaining, hours", [
+    pytest.param("SQL", "Python or Java", "Python or Java", [], 1, 12, id="A4"),
     pytest.param("Python", "At least two of Python, Java, SQL",
-                 "Java or SQL", ["Python"], id="A9"),
+                 "Java or SQL", ["Python"], 1, 8, id="A9"),
+    pytest.param("Python", "Any 2 of Git, Docker, AWS",
+                 "2 of Git, Docker, AWS", [], 2, 20, id="A10"),
 ])
-def test_uploaded_resume_has_one_remaining_choice(client, skills, requirement, gap, matched):
+def test_uploaded_resume_has_one_remaining_choice(
+        client, skills, requirement, gap, matched, remaining, hours):
     response = client.post("/api/analyze", data={
         "resume": sample_pdf(skills), "job_description": "Required: " + requirement,
     })
     assert response.status_code == 200
     data = response.get_json()
     choice, = data["job_match"]["requirement_groups"]
-    assert choice["remaining"] == 1
+    assert choice["remaining"] == remaining
     assert choice["matched"] == matched
     assert data["job_match"]["missing_skills"] == [gap]
     advice = data["keyword_analysis"]["tips"]
@@ -558,6 +562,39 @@ def test_uploaded_resume_has_one_remaining_choice(client, skills, requirement, g
     assert not any(name in tip for name in matched for tip in advice)
     plan = data["report"]["learning_plan"]
     assert [item["skill"] for item in plan["prioritized_skills"]] == [gap]
+    item, = plan["prioritized_skills"]
+    assert item["remaining"] == remaining
+    assert item["options"] == [s for s in choice["options"] if s not in matched]
+    assert item["estimated_hours"] == hours
+    task, = [t for t in data["roadmap"]["all_tasks"] if t["category"] == "Job Alignment"]
+    assert item["action"] in task["description"]
+    for fmt in ("markdown", "json"):
+        export = client.post("/export-learning-plan", data={
+            "format": fmt, "plan_json": json.dumps(plan),
+        })
+        assert export.status_code == 200
+        if fmt == "json":
+            assert export.get_json() == plan
+        else:
+            markdown = export.get_data(as_text=True)
+            assert item["action"] in markdown
+            assert "minimum" in markdown.lower()
+            assert all(name not in markdown for name in matched)
+
+
+@pytest.mark.parametrize("requirement, evidence, expected", [
+    pytest.param("Python or Java", "Python", [], id="A1"),
+    pytest.param("Python or Java", "SQL", ["Python or Java"], id="A4"),
+    pytest.param("Two of Python, Java, SQL", "Python, SQL", [], id="A8"),
+    pytest.param("Two of Python, Java, SQL", "Python", ["Java or SQL"], id="A9"),
+])
+def test_v1_match_and_analysis_expose_the_same_choices(client, requirement, evidence, expected):
+    payload = {"job_description": requirement, "resume_text": "Skills\n" + evidence}
+    match = client.post("/api/v1/match", json=payload).get_json()["data"]
+    analysis = client.post("/api/v1/analyze", json=payload).get_json()["data"]
+    assert analysis["job_match"]["requirement_groups"] == match["requirement_groups"]
+    assert analysis["job_match"]["missing_skills"] == match["missing_skills"] == expected
+    assert "tips" in analysis["keywords"]
 
 
 def test_api_and_pdf_upload_agree_on_satisfied_choice(client):

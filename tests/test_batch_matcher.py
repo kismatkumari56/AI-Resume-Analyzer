@@ -48,6 +48,28 @@ ROLE_DEVOPS = {
 
 class TestMultiRolePortfolioMatcher(unittest.TestCase):
 
+    def test_matrix_uses_demonstrated_choices_and_one_remaining_gap(self):
+        roles = [
+            {"role_name": "Backend", "job_description": "Python or Java"},
+            {"role_name": "Platform", "job_description": "Kubernetes and (Python or Java)"},
+            {"role_name": "Data", "job_description": "Two of Python, Java, SQL"},
+            {"role_name": "Mobile", "job_description": "Java"},
+        ]
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=None):
+            result = compare_resume_to_roles(["Python", "K8s"], roles)
+        matrix = {item["skill"]: item for item in result["skill_matrix"]}
+        self.assertTrue(matrix["Kubernetes"]["candidate_has"])
+        self.assertEqual(matrix["Python"]["role_status"]["Backend"], "matched")
+        self.assertEqual(matrix["Java"]["role_status"]["Backend"], "not_required")
+        self.assertEqual(matrix["Java"]["role_status"]["Mobile"], "missing")
+        self.assertEqual(matrix["Java"]["required_count"], 1)
+        self.assertEqual(matrix["Java or SQL"]["role_status"]["Data"], "missing")
+        self.assertNotIn("SQL", matrix)
+        self.assertNotIn("Java", result["high_roi_skills"])
+        backend = next(r for r in result["ranked_roles"] if r["role_name"] == "Backend")
+        self.assertCountEqual(backend["required_skills"], ["Python", "Java"])
+        self.assertEqual(backend["missing_skills"], [])
+
     def test_partial_ranking_preserves_zero_and_never_retries(self):
         def match(skills, jd, **kwargs):
             if jd == "bad":
