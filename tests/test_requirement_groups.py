@@ -259,6 +259,80 @@ def test_unsubstantiated_claim_cannot_satisfy_choice(no_embeddings, text):
     assert result["requirement_groups"][0]["matched"] == []
 
 
+@pytest.mark.parametrize("jd, present", [
+    (None, False), ("  ", False), ("No technical requirements", True),
+])
+def test_empty_results_have_consistent_choice_and_count_fields(jd, present):
+    with patch("analyzer.job_matcher.calculate_semantic_job_match") as semantic:
+        result = match_resume_to_job(["Python"], jd)
+    semantic.assert_not_called()
+    assert result["has_job_description"] is present
+    assert result["has_choices"] is False
+    assert result["requirement_groups"] == result["exact_matching_skills"] == []
+    assert result["exact_matching_count"] == result["semantic_matching_count"] == 0
+    assert result["total_matching"] == result["total_required"] == 0
+
+
+@pytest.mark.parametrize("claim, alias, skill", [
+    ("No experience with Py", "Py", "Python"),
+    ("I plan to learn Kube", "Kube", "Kubernetes"),
+    ("I could use psql", "psql", "PostgreSQL"),
+    ("No experience with K8s", "K8s", "Kubernetes"),
+])
+def test_alias_exclusions_apply_to_both_sides_of_semantic_matches(claim, alias, skill):
+    # Even a provider returning excluded evidence must not restore it.
+    rows = [
+        {"required_skill": skill, "matched_skill": "Git", "similarity": 90},
+        {"required_skill": "Docker", "matched_skill": alias, "similarity": 95},
+    ]
+    with patch("analyzer.job_matcher.calculate_semantic_job_match",
+               return_value={"semantically_related_skills": rows}) as semantic:
+        result = match_resume_to_job(
+            [skill, alias, "Git"], f"{skill} or Docker",
+            resume_text=claim, resume_sections={"skills": claim},
+        )
+    sent = semantic.call_args.kwargs
+    assert sent["resume_skills"] == ["Git"]
+    assert sent["missing_skills"] == ["Docker"]
+    assert alias not in sent["resume_text"]
+    assert alias not in sent["resume_sections"]["skills"]
+    assert result["matching_skills"] == result["semantically_related_skills"] == []
+    assert result["keyword_match_percentage"] == 0
+    assert result["missing_skills"] == [f"{skill} or Docker"]
+
+
+def test_demonstrated_alias_wins_and_only_counts_once(no_embeddings):
+    result = match_resume_to_job(
+        ["Kube", "K8s", "Kubernetes"], "Two of K8s, Docker, Git",
+        resume_text="No experience with Kubernetes. Later deployed Kube.",
+    )
+    assert result["matching_skills"] == ["Kubernetes"]
+    assert result["keyword_match_percentage"] == 50
+    assert result["missing_skills"] == ["Docker or Git"]
+
+
+def test_surplus_evidence_is_listed_without_raising_the_requested_count(no_embeddings):
+    result = match_resume_to_job(["C++", "CPP", "Java", "Python"], "2 of Python, CPP, Java")
+    choice, = result["requirement_groups"]
+    assert choice["matched"] == ["Python", "C++", "Java"]
+    assert result["matching_skills"] == result["required_skills"] == ["C++", "Java", "Python"]
+    assert result["total_matching"] == result["total_required"] == 2
+    assert result["keyword_match_percentage"] == 100
+    assert choice["gap"] is None
+
+
+def test_satisfied_alternatives_are_skipped_unless_independently_requested():
+    with patch("analyzer.job_matcher.calculate_semantic_job_match", return_value={}) as semantic:
+        result = match_resume_to_job(["PyTorch"], "PyTorch or Machine Learning")
+        assert semantic.call_args.kwargs["missing_skills"] == []
+        assert result["domain_related_skills"] == []
+        separate = match_resume_to_job(
+            ["PyTorch"], "PyTorch or Machine Learning\nPreferred: Machine Learning"
+        )
+        assert semantic.call_args.kwargs["missing_skills"] == ["Machine Learning"]
+        assert separate["missing_preferred_skills"] == ["Machine Learning"]
+
+
 def test_semantic_matches_do_not_reuse_evidence_or_fill_an_already_met_choice():
     related = [
         {"required_skill": "Azure", "matched_skill": "AWS", "similarity": 80},
@@ -274,6 +348,118 @@ def test_semantic_matches_do_not_reuse_evidence_or_fill_an_already_met_choice():
     assert partial["keyword_match_percentage"] == 50
     assert similar["keyword_match_percentage"] == 80
     assert similar["missing_skills"] == ["Azure or GCP"]
+
+
+def test_partial_credit_uses_distinct_targets_and_evidence_in_score_order():
+    rows = [
+        {"required_skill": "SQL", "matched_skill": "Postgres", "similarity": 97},
+        {"required_skill": "SQL", "matched_skill": "MySQL", "similarity": 93},
+        {"required_skill": "SQLite", "matched_skill": "psql", "similarity": 90},
+        {"required_skill": "SQLite", "matched_skill": "MySQL", "similarity": 83},
+        {"required_skill": "Oracle", "matched_skill": "Git", "similarity": 70},
+    ]
+    jd = "Any 2 of SQL, SQLite, Oracle"
+    for candidates in (rows, rows[::-1]):
+        with patch("analyzer.job_matcher.calculate_semantic_job_match",
+                   return_value={"semantically_related_skills": candidates}):
+            result = match_resume_to_job(["psql", "MySQL", "Git"], jd)
+        choice, = result["requirement_groups"]
+        assert result["keyword_match_percentage"] == 90
+        assert result["total_matching"] == 0
+        assert choice["remaining"] == 2
+        assert result["missing_required_skills"] == ["2 of SQL, SQLite, Oracle"]
+        assert choice["related"] == result["semantically_related_skills"]
+        assert [(item["required_skill"], item["similarity"]) for item in choice["related"]] == [
+            ("SQL", 97), ("SQLite", 83),
+        ]
+
+
+def test_equal_similarity_prefers_option_order_then_canonical_evidence_name():
+    rows = [
+        {"required_skill": target, "matched_skill": source, "similarity": 80}
+        for target in ("Git", "SQL") for source in ("Postgres", "MySQL")
+    ]
+    for candidates in (rows, rows[::-1]):
+        with patch("analyzer.job_matcher.calculate_semantic_job_match",
+                   return_value={"semantically_related_skills": candidates}):
+            result = match_resume_to_job(["MySQL", "psql"], "SQL or Git")
+        related, = result["semantically_related_skills"]
+        assert (related["required_skill"], related["matched_skill"]) == ("SQL", "MySQL")
+
+
+def test_only_unused_demonstrated_skills_can_fill_partial_slots():
+    rows = [
+        {"required_skill": "Azure", "matched_skill": "GCP", "similarity": 79},
+        {"required_skill": "Azure", "matched_skill": "Amazon Web Services", "similarity": 95},
+        {"required_skill": "SQL", "matched_skill": "Postgres", "similarity": 99},
+    ]
+    with patch("analyzer.job_matcher.calculate_semantic_job_match",
+               return_value={"semantically_related_skills": rows}):
+        result = match_resume_to_job(["AWS", "Google Cloud Platform"], "2 of AWS, Azure, SQL")
+    assert result["semantically_related_skills"] == [rows[0]]
+    assert result["keyword_match_percentage"] == 90
+    assert result["missing_skills"] == ["Azure or SQL"]
+
+
+def test_partial_credit_and_single_skill_accounting_preserve_the_blend():
+    rows = [
+        {"required_skill": "Azure", "matched_skill": "AWS", "similarity": 80},
+        {"required_skill": "Docker", "matched_skill": "Kubernetes", "similarity": 75},
+    ]
+    with patch("analyzer.job_matcher.calculate_semantic_job_match", return_value={
+        "semantically_related_skills": rows, "semantic_similarity": 54, "status": "available",
+    }):
+        result = match_resume_to_job(
+            ["AWS", "K8s"], "Required: Azure or GCP\nPreferred: Docker",
+            resume_text="Built with AWS and K8s.",
+        )
+    # The preferred single skill counts as related. The required choice stays open.
+    assert result["keyword_match_percentage"] == round((2 * 80 + 75) / 3)
+    assert result["semantic_match_percentage"] == 54
+    assert result["match_percentage"] == 66
+    assert result["semantic_matching_count"] == result["total_matching"] == 1
+    assert result["exact_matching_count"] == 0
+    assert result["missing_skills"] == ["Azure or GCP"]
+
+
+def test_failed_model_preserves_the_direct_choice_and_gap():
+    with patch("analyzer.job_matcher.calculate_semantic_job_match", side_effect=RuntimeError):
+        result = match_resume_to_job(["SQL"], "2 of SQL, Python, Java", resume_text="Skills SQL")
+    assert result["semantic_status"] == "error"
+    assert result["semantic_match_percentage"] is None
+    assert result["match_percentage"] == result["keyword_match_percentage"] == 50
+    assert result["missing_skills"] == ["Python or Java"]
+
+
+def test_offline_model_keeps_multiple_eligible_candidates_per_option(monkeypatch):
+    monkeypatch.setattr("analyzer.semantic_matcher._MODEL", TFIDFModel())
+    result = match_resume_to_job(["Postgres", "MySQL"], "Two of SQL, SQLite, Oracle")
+    related = result["semantically_related_skills"]
+    assert len({item["matched_skill"] for item in related}) == 2
+    assert len({item["required_skill"] for item in related}) == 2
+    assert 85 <= result["keyword_match_percentage"] <= 100
+    assert result["total_matching"] == 0
+    assert result["missing_skills"] == ["2 of SQL, SQLite, Oracle"]
+
+
+def test_group_credit_rounds_only_after_combining_candidate_scores(monkeypatch):
+    monkeypatch.setattr("analyzer.semantic_matcher._MODEL", TFIDFModel())
+    # Two qualifying pairs in a three-target by two-candidate comparison.
+    scores = [0.806, 0, 0, 0.816, 0, 0]
+    with patch("analyzer.semantic_matcher.compute_cosine_similarity", side_effect=scores):
+        result = match_resume_to_job(["Java", "Python"], "Two of CSS, Git, AWS")
+    assert result["keyword_match_percentage"] == 81  # mean of 80.6 and 81.6
+    assert [item["similarity"] for item in result["semantically_related_skills"]] == [82, 81]
+
+
+@pytest.mark.parametrize("invalid", [-5, 130, float("nan")])
+def test_invalid_similarity_cannot_distort_choice_credit(invalid):
+    rows = [{"required_skill": "SQL", "matched_skill": "MySQL", "similarity": invalid}]
+    with patch("analyzer.job_matcher.calculate_semantic_job_match",
+               return_value={"semantically_related_skills": rows}):
+        result = match_resume_to_job(["MySQL"], "SQL or Git")
+    assert result["semantically_related_skills"] == []
+    assert result["keyword_match_percentage"] == result["match_percentage"] == 0
 
 
 def test_real_tfidf_preserves_keyword_and_similarity_scores(monkeypatch):
