@@ -2,25 +2,55 @@
 
 import re
 from functools import lru_cache
+from typing import NamedTuple
 
-_NUMBER_WORDS = "one two three four five six seven eight nine ten".split()
+from analyzer.skill_dictionary import AMBIGUOUS_TERMS, _compile_term, _term_to_regex
+from analyzer.skill_taxonomy import SKILL_GRAPH, normalize_skill
+
+_NUMBER_WORDS = "zero one two three four five six seven eight nine ten".split()
 _MINIMUM = re.compile(
-    r"\b(?:(?:at\s+least|minimum(?:\s+of)?|any)\s+)?"
-    r"(?P<count>\d+|any|" + "|".join(_NUMBER_WORDS) + r")\s+of"
+    r"(?<!\w)(?:(?:at\s+least|minimum(?:\s+of)?|any)\s+)?"
+    r"(?P<count>[+-]?\d+(?:[./-]\d+)?|any|" + "|".join(_NUMBER_WORDS) + r")\s+of"
     r"(?:\s+the\s+following(?:\s+skills)?)?\s*:?\s*\(?\s*$", re.I,
 )
 
 
+class _SkillSpan(NamedTuple):
+    start: int
+    end: int
+    name: str
+
+
 @lru_cache(maxsize=1)
 def _vocabulary():
-    # Use the same terms and boundaries as the JD parser. Longest first keeps
-    # multiword aliases such as "Google Cloud Platform" in a single span.
+    """Extend the job vocabulary with aliases for those same skills."""
     from analyzer.job_matcher import JOB_SKILLS, SKILL_ALIASES
 
-    terms = {name.lower(): name for name in JOB_SKILLS}
-    terms.update(SKILL_ALIASES)
-    names = "|".join(re.escape(s) for s in sorted(terms, key=len, reverse=True))
-    return terms, re.compile(r"(?<![\w#+])(?:" + names + r")(?![\w#+])")
+    # Short abbreviations must be explicitly enabled by the job matcher.
+    terms = {name.lower() for name in JOB_SKILLS} | SKILL_ALIASES.keys()
+    for skill in JOB_SKILLS:
+        terms.update(alias for alias in SKILL_GRAPH.get(skill, {}).get("aliases", [])
+                     if len(alias) > 2)
+
+    # Longest first keeps multiword and dotted aliases in a single span.
+    names = "|".join(_term_to_regex(s) for s in sorted(terms, key=len, reverse=True))
+    pattern = re.compile(r"(?<![\w.#+])(?:" + names + r")(?![\w#+]|\.\w)")
+    ambiguous = {term: _compile_term(term) for term in AMBIGUOUS_TERMS & terms}
+    return pattern, ambiguous, SKILL_ALIASES
+
+
+def _skill_spans(text):
+    """Keep the connector text outside the spans, even for contextual terms."""
+    pattern, ambiguous, aliases = _vocabulary()
+    valid_ends = {}
+    for hit in pattern.finditer(text):
+        term = hit.group()
+        if term in ambiguous:
+            if term not in valid_ends:
+                valid_ends[term] = {m.end() for m in ambiguous[term].finditer(text)}
+            if hit.end() not in valid_ends[term]:
+                continue
+        yield _SkillSpan(hit.start(), hit.end(), normalize_skill(aliases.get(term, term)))
 
 
 def _minimum(prefix):
@@ -30,72 +60,102 @@ def _minimum(prefix):
     value = match["count"]
     if value == "any":
         return 1
-    if value.isdigit():
-        # Never parse an unbounded integer from a job description.
-        return int(value) if len(value) <= 3 else 0
-    return _NUMBER_WORDS.index(value) + 1
+    if value in _NUMBER_WORDS:
+        return _NUMBER_WORDS.index(value)
+    # A signed, fractional or unbounded count cannot authorize a choice.
+    return int(value) if value.isdecimal() and len(value) <= 3 else 0
+
+
+def _individual(names, level):
+    for name in dict.fromkeys(names):
+        yield {"level": level, "options": [name], "minimum": 1}
+
+
+def _list_minimum(prefix, suffix, connectors):
+    """Only relax a complete list whose connectors have a clear meaning."""
+    # A dangling separator may hide an unknown option on either side.
+    if (re.search(r"(?:[,/&]|\b(?:and|or))$", prefix)
+            or re.match(r"(?:[,/&]|(?:and|or)\b)", suffix)):
+        return None
+    if "and" in connectors and "or" in connectors:
+        return None
+    minimum = _minimum(prefix)
+    if minimum is None and "or" in connectors:
+        return 1
+    return minimum
 
 
 def parse_fragment(text, level):
     """Yield ordered requirements. Only explicit lists can relax a requirement."""
-    terms, pattern = _vocabulary()
     text = text.lower()
-    hits = list(pattern.finditer(text))
+    hits = list(_skill_spans(text))
     # Support one level of balanced parentheses. With incomplete or nested
     # expressions retain the individual skills instead of guessing precedence.
-    if not re.fullmatch(r"[^()]*(?:\([^()]*\)[^()]*)*", text):
-        for name in dict.fromkeys(terms[hit.group()] for hit in hits):
-            yield {"level": level, "options": [name], "minimum": 1}
+    if (not re.fullmatch(r"[^()]*(?:\([^()]*\)[^()]*)*", text)
+            or re.search(r"\bor\s*\(|\)\s*,?\s*or\b", text)):
+        yield from _individual((hit.name for hit in hits), level)
         return
+
     start = 0
     while start < len(hits):
-        previous_end = hits[start - 1].end() if start else 0
-        prefix = text[previous_end:hits[start].start()]
-        minimum = _minimum(prefix)
+        previous_end = hits[start - 1].end if start else 0
+        prefix = text[previous_end:hits[start].start].strip()
+        connectors = set()
         end = start + 1
-        has_or = False
         while end < len(hits):
-            separator = text[hits[end - 1].end():hits[end].start()].strip()
-            joiner = separator.lstrip(",").strip()
-            if joiner == "or":
-                has_or = True
-            elif separator == "," and not has_or:
-                pass
-            elif joiner != "and" or minimum is None:
-                break
+            separator = text[hits[end - 1].end:hits[end].start].strip()
+            if separator == ",":
+                # A comma following an OR chain starts a separate requirement.
+                if "or" in connectors:
+                    break
+            else:
+                joiner = re.fullmatch(r",?\s*(and|or)", separator)
+                if not joiner:
+                    break
+                connectors.add(joiner[1])
             end += 1
 
-        options = list(dict.fromkeys(terms[hit.group()] for hit in hits[start:end]))
-        # An unknown alternative must not silently turn a partial list into
-        # a complete choice. Keep the ordinary skill inventory in that case.
-        next_start = hits[end].start() if end < len(hits) else len(text)
-        suffix = text[hits[end - 1].end():next_start]
-        incomplete = (
-            re.search(r"\bor\s*$", prefix)
-            or re.match(r"\s*,?\s*or\b", suffix)
-            or (minimum is not None and suffix.lstrip().startswith(","))
-        )
-        if minimum is None and has_or:
-            minimum = 1
-        if not incomplete and minimum and minimum < len(options):
+        next_start = hits[end].start if end < len(hits) else len(text)
+        suffix = text[hits[end - 1].end:next_start].strip()
+        # Plain commas between known runs are boundaries, not missing options.
+        if start and prefix == ",":
+            prefix = ""
+        if end < len(hits) and suffix == ",":
+            suffix = ""
+        minimum = _list_minimum(prefix, suffix, connectors)
+        options = list(dict.fromkeys(hit.name for hit in hits[start:end]))
+        if minimum and minimum <= len(options):
             yield {"level": level, "options": options, "minimum": minimum}
         else:
-            for name in options:
-                yield {"level": level, "options": [name], "minimum": 1}
+            yield from _individual(options, level)
         start = end
 
 
-def unique_groups(groups):
-    """Deduplicate lists regardless of order, retaining the stronger requirement."""
+def _merge_duplicates(groups):
+    """Prefer required, then the stronger count, preserving first-seen order."""
     unique = {}
     for group in groups:
         key = frozenset(group["options"])
         previous = unique.get(key)
-        if previous is None or (group["level"] == "required", group["minimum"]) > (
+        if previous is None:
+            unique[key] = group
+        elif (group["level"] == "required", group["minimum"]) > (
             previous["level"] == "required", previous["minimum"]
         ):
-            unique[key] = group
-    return list(unique.values())
+            unique[key] = {**group, "options": previous["options"]}
+    return unique.values()
+
+
+def unique_groups(groups):
+    """Resolve conflicting minima before expanding all-required lists."""
+    expanded = []
+    for group in _merge_duplicates(groups):
+        if group["minimum"] == len(group["options"]) > 1:
+            expanded.extend(_individual(group["options"], group["level"]))
+        else:
+            expanded.append(group)
+    # An expanded item can also have been listed separately.
+    return list(_merge_duplicates(expanded))
 
 
 def choice_label(options, minimum):
@@ -110,8 +170,6 @@ def evaluate_groups(groups, matching, related):
     A related skill may improve the weighted score, but cannot by itself
     demonstrate an explicit choice. Keep unresolved choices actionable.
     """
-    from analyzer.skill_taxonomy import normalize_skill
-
     exact = set(matching)
     by_option = {item["required_skill"]: item for item in related}
     for group in groups:

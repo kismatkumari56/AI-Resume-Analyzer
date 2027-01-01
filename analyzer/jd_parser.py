@@ -57,6 +57,19 @@ REQUIRED_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 
+_HEADINGS = {
+    "boilerplate": BOILERPLATE_HEADING_RE,
+    "preferred": PREFERRED_HEADING_RE,
+    "required": REQUIRED_HEADING_RE,
+}
+# Reuse the standalone labels. A second heading may follow a list directly.
+_INLINE_HEADING = re.compile(
+    r"(?<![\w-])(?<!following )(?:"
+    + "|".join(f"(?P<{tag}>{regex.pattern[1:-1]})" for tag, regex in _HEADINGS.items())
+    + r")\s*:",
+    re.IGNORECASE,
+)
+
 # Inline sentence / clause cues when no section header governs the line
 INLINE_PREFERRED_RE = re.compile(
     r"\b(?:nice[- ]to[- ]have|preferred|preferably|bonus|optional|"
@@ -118,11 +131,27 @@ def _clean_heading_candidate(line: str) -> str:
     return re.sub(r"\s+", " ", cleaned)
 
 
-def _split_inline_clauses(line: str) -> List[str]:
-    """Split a line on sentence boundaries or semicolon/colon clauses when mixing must/preferred cues."""
-    # Split on sentence end ('. ') or ';' so inline "Python required. Docker is a plus." separates cleanly
-    parts = re.split(r"(?<=[.;])\s+", line.strip())
-    return [p.strip() for p in parts if p.strip()]
+def _split_inline_clauses(line: str):
+    """Yield (explicit heading, clause) pairs without splitting dotted names."""
+    cleaned = _clean_heading_candidate(line)
+    for tag, regex in _HEADINGS.items():
+        if regex.fullmatch(cleaned):
+            yield tag, ""
+            return
+
+    # Keep degree abbreviations such as B.S. with their field of study.
+    for part in re.split(r";\s*|(?<!\b\w\.\w\.)(?<=\.)\s+", line):
+        heading = None
+        start = 0
+        for match in _INLINE_HEADING.finditer(part):
+            previous = part[start:match.start()].strip(" \t,|")
+            if previous or heading:
+                yield heading, previous
+            heading = match.lastgroup
+            start = match.end()
+        clause = part[start:].strip()
+        if clause or heading:
+            yield heading, clause
 
 
 def _extract_min_experience_years(lines: List[str], section_tags: List[str]) -> Optional[int]:
@@ -233,69 +262,36 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
             "has_explicit_distinction": False,
         }
 
-    # A new inline heading can start on the same line. Keep its content and
-    # section tag together for the experience and education extractors too.
-    lines = [
-        part.strip()
-        for line in raw.splitlines()
-        for part in re.split(r"(?<=[.;])\s+(?=[A-Za-z][A-Za-z -]{2,34}\s*:)", line)
-        if part.strip()
-    ]
+    lines: List[str] = []
     section_tags: List[str] = []
     current_section = "required"  # default baseline for unlabeled JD sections
 
     groups = []
     saw_explicit_preferred = False
 
-    for line in lines:
-        heading_clean = _clean_heading_candidate(line)
-        # Check if line is a short standalone section heading
-        if 2 <= len(heading_clean) <= 45 and not heading_clean.endswith("."):
-            if BOILERPLATE_HEADING_RE.match(heading_clean):
-                current_section = "boilerplate"
-                section_tags.append(current_section)
-                continue
-            if PREFERRED_HEADING_RE.match(heading_clean):
-                current_section = "preferred"
-                saw_explicit_preferred = True
-                section_tags.append(current_section)
-                continue
-            if REQUIRED_HEADING_RE.match(heading_clean):
-                current_section = "required"
-                section_tags.append(current_section)
+    for line in raw.splitlines():
+        for heading, clause in _split_inline_clauses(line.strip()):
+            if heading:
+                current_section = heading
+                saw_explicit_preferred |= heading == "preferred"
+            if not clause:
                 continue
 
-        # Handle inline prefix headings like "Nice to have: Docker, Kubernetes" or "Required: Python, SQL"
-        prefix_match = re.match(r"^([A-Za-z \-]{3,35})\s*:\s*(.+)$", line)
-        if prefix_match:
-            prefix_label = _clean_heading_candidate(prefix_match.group(1))
-            rest_text = prefix_match.group(2)
-            if BOILERPLATE_HEADING_RE.match(prefix_label):
-                section_tags.append("boilerplate")
-                continue
-            if PREFERRED_HEADING_RE.match(prefix_label):
-                saw_explicit_preferred = True
-                section_tags.append("preferred")
-                groups.extend(parse_fragment(rest_text, "preferred"))
-                continue
-            if REQUIRED_HEADING_RE.match(prefix_label):
-                section_tags.append("required")
-                groups.extend(parse_fragment(rest_text, "required"))
-                continue
+            # A heading governs subsequent bullets. A sentence cue applies
+            # only within its own clause and never changes the active section.
+            level = current_section
+            if BOILERPLATE_LINE_RE.search(clause):
+                level = "boilerplate"
+            elif not heading and level != "boilerplate":
+                if INLINE_REQUIRED_RE.search(clause):
+                    level = "required"
+                elif INLINE_PREFERRED_RE.search(clause):
+                    level = "preferred"
 
-        if current_section == "boilerplate" or BOILERPLATE_LINE_RE.search(line):
-            section_tags.append("boilerplate")
-            continue
-
-        section_tags.append(current_section)
-
-        # Evaluate clauses within the line for inline preferred vs required cues
-        for clause in _split_inline_clauses(line):
-            has_pref_cue = bool(INLINE_PREFERRED_RE.search(clause))
-            has_req_cue = bool(INLINE_REQUIRED_RE.search(clause))
-
-            preferred = (has_pref_cue or current_section == "preferred") and not has_req_cue
-            groups.extend(parse_fragment(clause, "preferred" if preferred else "required"))
+            lines.append(clause)
+            section_tags.append(level)
+            if level != "boilerplate":
+                groups.extend(parse_fragment(clause, level))
 
     # Required skills always take precedence over preferred duplicates
     groups = unique_groups(groups)
