@@ -1590,6 +1590,13 @@
         <h3 class="ats-subheading">Balance Recommendations</h3>
         <ul class="suggestions-list">
             {% for rec in density_audit.recommendations %}
+            <li>{{ rec }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </section>
+    {% endif %}
+
     <!-- Multi-Week Skill-Gap Learning Plan -->
     {% if learning_plan and learning_plan.has_gaps %}
     <section class="result-card" id="learningPlanCard">
