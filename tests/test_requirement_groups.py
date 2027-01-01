@@ -7,6 +7,7 @@ from html import unescape
 from unittest.mock import patch
 
 import pytest
+from docx import Document
 from fpdf import FPDF
 
 from analyzer.jd_parser import parse_job_description
@@ -515,12 +516,26 @@ def client(tmp_path, no_embeddings):
         yield app.test_client()
 
 
+def sample_text(skills):
+    return f"Sample Applicant\nSkills\n{skills}\nProjects\nBuilt reports for a team."
+
+
 def sample_pdf(skills):
     pdf = FPDF()
     pdf.add_page()
     pdf.set_font("Helvetica", size=12)
-    pdf.multi_cell(0, 8, f"Sample Applicant\nSkills\n{skills}\nProjects\nBuilt reports for a team.")
+    pdf.multi_cell(0, 8, sample_text(skills))
     return io.BytesIO(bytes(pdf.output())), "example.pdf"
+
+
+def sample_docx(skills):
+    document = Document()
+    for line in sample_text(skills).splitlines():
+        document.add_paragraph(line)
+    stream = io.BytesIO()
+    document.save(stream)
+    stream.seek(0)
+    return stream, "example.docx"
 
 
 @pytest.mark.parametrize("requirement, expected_score, advise_java", [
@@ -555,6 +570,7 @@ def test_literal_words_outside_open_requirements_do_not_become_advice(
     assert all(unused not in tip for tip in data["keywords"]["tips"])
 
 
+@pytest.mark.parametrize("make_resume", [sample_pdf, sample_docx])
 @pytest.mark.parametrize("skills, requirement, gap, matched, remaining, hours", [
     pytest.param("SQL", "Python or Java", "Python or Java", [], 1, 12, id="A4"),
     pytest.param("Python", "At least two of Python, Java, SQL",
@@ -563,9 +579,9 @@ def test_literal_words_outside_open_requirements_do_not_become_advice(
                  "2 of Git, Docker, AWS", [], 2, 20, id="A10"),
 ])
 def test_uploaded_resume_has_one_remaining_choice(
-        client, skills, requirement, gap, matched, remaining, hours):
+        client, make_resume, skills, requirement, gap, matched, remaining, hours):
     response = client.post("/api/analyze", data={
-        "resume": sample_pdf(skills), "job_description": "Required: " + requirement,
+        "resume": make_resume(skills), "job_description": "Required: " + requirement,
     })
     assert response.status_code == 200
     data = response.get_json()
@@ -598,16 +614,28 @@ def test_uploaded_resume_has_one_remaining_choice(
             assert all(name not in markdown for name in matched)
 
 
+@pytest.mark.parametrize("make_resume", [None, sample_pdf, sample_docx], ids=["json", "pdf", "docx"])
 @pytest.mark.parametrize("requirement, evidence, expected", [
     pytest.param("Python or Java", "Python", [], id="A1"),
     pytest.param("Python or Java", "SQL", ["Python or Java"], id="A4"),
+    pytest.param("Python and Java", "Python", ["Java"], id="A5"),
+    pytest.param("SQL and (Python or Java)", "Python, SQL", [], id="A6"),
     pytest.param("Two of Python, Java, SQL", "Python, SQL", [], id="A8"),
     pytest.param("Two of Python, Java, SQL", "Python", ["Java or SQL"], id="A9"),
 ])
-def test_v1_match_and_analysis_expose_the_same_choices(client, requirement, evidence, expected):
+def test_v1_match_and_analysis_expose_the_same_choices(
+        client, make_resume, requirement, evidence, expected):
     payload = {"job_description": requirement, "resume_text": "Skills\n" + evidence}
     match = client.post("/api/v1/match", json=payload).get_json()["data"]
-    analysis = client.post("/api/v1/analyze", json=payload).get_json()["data"]
+    if make_resume is None:
+        response = client.post("/api/v1/analyze", json=payload)
+    else:
+        response = client.post("/api/v1/analyze", data={
+            "job_description": requirement, "resume": make_resume(evidence),
+        })
+    assert response.status_code == 200
+    analysis = response.get_json()["data"]
+    assert analysis["job_match"]["keyword_match_percentage"] == match["keyword_match_percentage"]
     assert analysis["job_match"]["requirement_groups"] == match["requirement_groups"]
     assert analysis["job_match"]["missing_skills"] == match["missing_skills"] == expected
     assert "tips" in analysis["keywords"]
