@@ -233,6 +233,7 @@ def compare_resume_to_roles(
             "semantically_related_skills": match_res.get("semantically_related_skills") or [],
             "missing_skills": missing,
             "required_skills": match_res.get("required_skills") or [],
+            "requirement_groups": match_res.get("requirement_groups") or [],
             "total_required": int(match_res.get("total_required") or 0),
             "total_matching": int(match_res.get("total_matching") or 0),
             "fit_tier": _classify_fit_tier(overall_pct),
@@ -283,7 +284,6 @@ def compare_resume_to_roles(
         role_entry["rank"] = rank_idx
 
     # Build Comparative Skill Matrix (Common vs Role-Specific skills)
-    candidate_skills_lower = {s.lower() for s in skills_list}
     skill_to_roles: Dict[str, set] = {}
     role_skill_status_map: Dict[str, Dict[str, str]] = {}
 
@@ -296,7 +296,16 @@ def compare_resume_to_roles(
             if item.get("required_skill")
         }
         status_map: Dict[str, str] = {}
-        for req_skill in role_entry["required_skills"]:
+        # Keep the complete skill inventory on the role. In the matrix, show
+        # demonstrated alternatives and one row per outstanding choice.
+        groups = role_entry["requirement_groups"]
+        if groups:
+            requirements = role_entry["matching_skills"] + [
+                group["gap"] for group in groups if group["remaining"]
+            ]
+        else:
+            requirements = role_entry["required_skills"]
+        for req_skill in requirements:
             skill_to_roles.setdefault(req_skill, set()).add(r_name)
             req_low = req_skill.lower()
             if req_low in matched_set:
@@ -326,7 +335,7 @@ def compare_resume_to_roles(
         }
         skill_matrix.append({
             "skill": skill_name,
-            "candidate_has": skill_name.lower() in candidate_skills_lower,
+            "candidate_has": "matched" in per_role.values(),
             "required_count": req_count,
             "is_common": is_common,
             "role_status": per_role,
