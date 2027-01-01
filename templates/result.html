@@ -1626,7 +1626,7 @@
     <section class="result-card" id="learningPlanCard">
         <div class="card-header">
             <h2>{{ learning_plan.duration_weeks }}-Week Skill-Gap Learning Roadmap</h2>
-            <span class="badge">{{ learning_plan.total_estimated_hours }} Est. Hours</span>
+            <span class="badge">{{ learning_plan.total_estimated_hours }} {{ 'Min. Est. Hours' if learning_plan.is_minimum_estimate else 'Est. Hours' }}</span>
         </div>
 
         <p class="ats-note" style="margin-bottom: 14px;">
@@ -1643,7 +1643,7 @@
             {% if wk.skills %}
             <div class="skill-list" style="margin: 8px 0;">
                 {% for s in wk.skills %}
-                <span class="skill-tag">{{ s.skill }} ({{ s.impact_tier }} Impact &middot; {{ s.estimated_hours }}h)</span>
+                <span class="skill-tag">{{ s.skill }} ({{ s.impact_tier }} Impact &middot; {% if s.is_minimum_estimate %}minimum {% endif %}{{ s.estimated_hours }}h)</span>
                 {% endfor %}
             </div>
             {% endif %}

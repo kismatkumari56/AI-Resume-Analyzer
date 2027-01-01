@@ -194,6 +194,30 @@ def choice_label(options, minimum):
     return f"{minimum} of " + ", ".join(options)
 
 
+def outstanding_requirements(groups):
+    """Yield one learning task per unmet requirement using evaluated evidence."""
+    for group in groups:
+        remaining = group["remaining"]
+        if not remaining:
+            continue
+        if len(group["options"]) == 1:
+            # Related single skills are already covered in the legacy gap list.
+            if not group.get("related"):
+                yield {"skill": group["options"][0]}
+            continue
+
+        matched = set(group["matched"])
+        options = [name for name in group["options"] if name not in matched]
+        label = choice_label(options, remaining)
+        yield {
+            "skill": label,
+            "options": options,
+            "remaining": remaining,
+            "level": group["level"],
+            "action": f"Choose one of {label}" if remaining == 1 else f"Choose {label}",
+        }
+
+
 def evaluate_groups(groups, matching, related):
     """Count evidence once per group, preferring exact to semantic matches.
 

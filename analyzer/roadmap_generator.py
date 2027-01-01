@@ -7,6 +7,7 @@ actionable, concrete improvement tasks.
 
 from typing import Any, Dict, List, Optional, Set
 
+from analyzer.requirement_groups import outstanding_requirements
 from analyzer.scoring_engine import profile_snapshot
 
 
@@ -256,11 +257,19 @@ def generate_roadmap(
 
     # Job Match Missing Keywords
     if jm.get("has_job_description") and jm.get("missing_skills"):
-        missing_job_skills = jm["missing_skills"][:3]
+        if jm.get("has_choices"):
+            gaps = outstanding_requirements(jm["requirement_groups"])
+            actions = [gap.get("action", f"Demonstrate {gap['skill']}") for gap in gaps]
+            description = ". ".join(actions) + ". Cite work that demonstrates these skills."
+        else:
+            description = (
+                "Tailor bullet points to reflect requirements from the target job: "
+                f"{', '.join(jm['missing_skills'][:3])}."
+            )
         phase_2_tasks.append(
             make_task(
                 title="Incorporate Key Target Job Requirements",
-                description=f"Tailor bullet points to reflect requirements from the target job: {', '.join(missing_job_skills)}.",
+                description=description,
                 priority="Medium",
                 phase_num=2,
                 category="Job Alignment",

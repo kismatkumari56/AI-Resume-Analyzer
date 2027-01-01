@@ -418,6 +418,7 @@ def analyze():
                 job_match.get("missing_skills", []),
                 job_description=job_description,
                 weeks=plan_weeks,
+                requirement_groups=job_match.get("requirement_groups"),
             )
             if job_match.get("has_job_description")
             else None

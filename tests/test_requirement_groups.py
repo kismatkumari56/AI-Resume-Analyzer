@@ -597,6 +597,20 @@ def test_v1_match_and_analysis_expose_the_same_choices(client, requirement, evid
     assert "tips" in analysis["keywords"]
 
 
+def test_rendered_plan_distinguishes_choice_hours_from_total_with_practice(client):
+    page = client.post("/analyze", data={
+        "resume": sample_pdf("Python"),
+        "job_description": "Any 2 of Git, Docker, AWS",
+    })
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    card = html.split('id="learningPlanCard"', 1)[1].split("<form", 1)[0]
+    assert "Choose 2 of Git, Docker, AWS" in card
+    assert "minimum 20h" in card
+    assert "minimum estimate of 32 hours, including practice" in card
+    assert "Choose 2 of Git, Docker, AWS" in html.split('id="roadmap-section"', 1)[1]
+
+
 def test_api_and_pdf_upload_agree_on_satisfied_choice(client):
     jd = "Required: SQL and (Python or Java)"
     response = client.post("/api/v1/match", json={
