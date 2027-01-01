@@ -29,6 +29,7 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.ats_simulator import simulate_ats_parsing
 from analyzer.density_auditor import audit_resume_density
 from analyzer.clarity_auditor import audit_resume_clarity
 from analyzer.integrity_verifier import verify_resume_integrity
@@ -295,6 +296,13 @@ def analyze():
             resume_sections=resume_sections,
         )
 
+        # Multi-Engine ATS Parser Fidelity Simulation (Issue #133)
+        ats_simulation = simulate_ats_parsing(
+            resume_text=resume_text,
+            filepath=filepath,
+            extracted_links=extracted_links,
+        )
+
         # Skill Substantiation & Claim Consistency Audit
         integrity_audit = verify_resume_integrity(
             resume_text,
@@ -441,6 +449,7 @@ def analyze():
             "interview_prep": interview_prep,
             "multilingual": multilingual_analysis,
             "ats_audit": ats_audit,
+            "ats_simulation": ats_simulation,
             "section_quality": section_quality,
             "project_analysis": project_analysis,
             "action_verbs": action_verb_analysis,
@@ -516,6 +525,7 @@ def analyze():
                 "suggestions": suggestions,
                 "recommendations": recommendations,
                 "ats_result": ats_result,
+                "ats_simulation": ats_simulation,
                 "job_match": job_match,
                 "multi_role_match": multi_role_match,
                 "keyword_analysis": keyword_analysis,
@@ -568,6 +578,7 @@ def analyze():
             interview_prep=interview_prep,
             multilingual_analysis=multilingual_analysis,
             ats_audit=ats_audit,
+            ats_simulation=ats_simulation,
             section_quality=section_quality,
             project_analysis=project_analysis,
             action_verb_analysis=action_verb_analysis,

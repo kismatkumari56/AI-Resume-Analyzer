@@ -281,6 +281,43 @@
     </section>
     {% endif %}
 
+    {% if ats_simulation %}
+    <!-- Multi-Engine ATS Parser Fidelity Simulator (Issue #133) -->
+    <section class="result-card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--border, #eeeef5); padding-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 18px;">ATS Parser Fidelity Simulator</h2>
+            <span class="tag">{{ ats_simulation.fidelity_score }}/100 &middot; {{ ats_simulation.fidelity_rating }}</span>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; font-size: 13px;">
+            {% for key, prof in ats_simulation.engine_profiles.items() %}
+            <span class="skill-tag">{{ prof.label }}: {{ prof.score }}/100</span>
+            {% endfor %}
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; font-size: 13px;">
+            <span class="skill-tag {% if ats_simulation.column_interleaving.detected %}missing{% endif %}">
+                Column Interleaving: {{ 'Detected (' ~ ats_simulation.column_interleaving.jump_count ~ ' jumps)' if ats_simulation.column_interleaving.detected else 'None' }}
+            </span>
+            <span class="skill-tag {% if ats_simulation.header_footer_traps.detected %}missing{% endif %}">
+                Header/Footer Traps: {{ ats_simulation.header_footer_traps.trapped_contacts|length }}
+            </span>
+            <span class="skill-tag {% if ats_simulation.glyph_audit.total_issues > 0 %}missing{% endif %}">
+                Ligatures &amp; Glyph Issues: {{ ats_simulation.glyph_audit.total_issues }}
+            </span>
+        </div>
+        {% if ats_simulation.recommendations %}
+        <ul style="margin: 8px 0 12px 18px; font-size: 13px;">
+            {% for rec in ats_simulation.recommendations %}
+            <li>{{ rec }}</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        <details style="margin-top: 8px;">
+            <summary style="cursor: pointer; font-weight: 600; font-size: 13px;">Preview: What ATS Sees (Plain-Text Linearization)</summary>
+            <pre style="margin-top: 8px; padding: 12px; background: var(--surface-alt, #f6f6fb); border-radius: 8px; font-size: 12px; white-space: pre-wrap; max-height: 260px; overflow-y: auto;">{{ ats_simulation.ats_preview }}</pre>
+        </details>
+    </section>
+    {% endif %}
+
     <!-- Detected Skills -->
     <section class="result-card">
 

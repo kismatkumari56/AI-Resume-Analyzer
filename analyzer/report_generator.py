@@ -149,6 +149,25 @@ def build_report(data):
             f"Gaps (>6 mos): {len(seniority.get('employment_gaps', []))}"
         )
 
+    ats_sim = data.get("ats_simulation") or {}
+    if ats_sim and "fidelity_score" in ats_sim:
+        _heading(pdf, "ATS Parser Fidelity Simulation")
+        _write(
+            pdf,
+            f"Fidelity Score: {ats_sim.get('fidelity_score', 0)}/100 "
+            f"({ats_sim.get('fidelity_rating', 'N/A')}) | "
+            f"Mode: {ats_sim.get('source_mode', 'text_fallback')}"
+        )
+        glyphs = ats_sim.get("glyph_audit") or {}
+        _write(
+            pdf,
+            f"Column Interleaving: {'Yes' if (ats_sim.get('column_interleaving') or {}).get('detected') else 'No'} | "
+            f"Header/Footer Traps: {len((ats_sim.get('header_footer_traps') or {}).get('trapped_contacts', []))} | "
+            f"Ligatures/Glyph Issues: {glyphs.get('total_issues', 0)}"
+        )
+        for rec in (ats_sim.get("recommendations") or [])[:4]:
+            _write(pdf, "- " + rec)
+
     pdf.ln(8)
     pdf.set_font("Helvetica", "I", 9)
     pdf.set_text_color(120, 120, 140)
@@ -305,6 +324,26 @@ def build_txt_report(data):
         )
         for gap in seniority.get("employment_gaps") or []:
             lines.append(f"  * {gap.get('advisory', '')}")
+        lines.append("")
+
+    ats_sim = data.get("ats_simulation") or {}
+    if ats_sim and "fidelity_score" in ats_sim:
+        lines.append(divider_single)
+        lines.append("ATS PARSER FIDELITY SIMULATION")
+        lines.append(divider_single)
+        lines.append(
+            f"Fidelity Score: {ats_sim.get('fidelity_score', 0)}/100 "
+            f"({ats_sim.get('fidelity_rating', 'N/A')}) | "
+            f"Mode: {ats_sim.get('source_mode', 'text_fallback')}"
+        )
+        glyphs = ats_sim.get("glyph_audit") or {}
+        lines.append(
+            f"Column Interleaving: {'Detected' if (ats_sim.get('column_interleaving') or {}).get('detected') else 'None'} | "
+            f"Header/Footer Traps: {len((ats_sim.get('header_footer_traps') or {}).get('trapped_contacts', []))} | "
+            f"Glyph/Ligature Issues: {glyphs.get('total_issues', 0)}"
+        )
+        for rec in (ats_sim.get("recommendations") or [])[:4]:
+            lines.append(f"  * {rec}")
         lines.append("")
 
     # Footer
