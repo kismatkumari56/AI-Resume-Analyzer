@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fpdf import FPDF
 
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.requirement_groups import outstanding_requirements
 from analyzer.embedding_cache import current_cache, embedding_scope
 from analyzer.semantic_matcher import get_embedding_model
 
@@ -223,6 +224,14 @@ def compare_resume_to_roles(
         if match_res.get("match_percentage") is None:
             raise ValueError("Missing role score")
         missing = match_res.get("missing_skills") or []
+        groups = match_res.get("requirement_groups") or []
+        has_choices = bool(match_res.get("has_choices"))
+        missing_count = len(missing)
+        if has_choices:
+            # A single choice label can require several more skills.
+            missing_count = sum(
+                item.get("remaining", 1) for item in outstanding_requirements(groups)
+            )
         overall_pct = int(match_res.get("match_percentage") or 0)
         return {
             "role_name": role_name,
@@ -233,12 +242,14 @@ def compare_resume_to_roles(
             "semantically_related_skills": match_res.get("semantically_related_skills") or [],
             "missing_skills": missing,
             "required_skills": match_res.get("required_skills") or [],
-            "requirement_groups": match_res.get("requirement_groups") or [],
+            "requirement_groups": groups,
+            "has_choices": has_choices,
+            "exact_matching_count": int(match_res.get("exact_matching_count") or 0),
             "total_required": int(match_res.get("total_required") or 0),
             "total_matching": int(match_res.get("total_matching") or 0),
             "fit_tier": _classify_fit_tier(overall_pct),
-            "upskilling_effort": _classify_upskilling_effort(len(missing)),
-            "missing_count": len(missing),
+            "upskilling_effort": _classify_upskilling_effort(missing_count),
+            "missing_count": missing_count,
         }
 
     workers = max(1, min(max_workers, len(unique_roles)))
@@ -358,11 +369,20 @@ def compare_resume_to_roles(
     )
 
     # Strategic Role Recommendations
+    if best_fit_role["has_choices"]:
+        coverage = (
+            f"{best_fit_role['exact_matching_count']} of {best_fit_role['total_required']} "
+            "skill requirements met directly"
+        )
+    else:
+        coverage = (
+            f"{best_fit_role['total_matching']}/{best_fit_role['total_required']} "
+            "required skills matched"
+        )
     strategic_recommendations: List[str] = [
         (
             f"Best Overall Fit: '{best_fit_role['role_name']}' ranks #1 with "
-            f"{best_fit_role['match_percentage']}% compatibility ({best_fit_role['total_matching']}/"
-            f"{best_fit_role['total_required']} required skills matched)."
+            f"{best_fit_role['match_percentage']}% compatibility ({coverage})."
         )
     ]
 
