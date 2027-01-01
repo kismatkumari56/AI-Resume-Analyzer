@@ -41,6 +41,12 @@ def parse_fragment(text, level):
     terms, pattern = _vocabulary()
     text = text.lower()
     hits = list(pattern.finditer(text))
+    # Support one level of balanced parentheses. With incomplete or nested
+    # expressions retain the individual skills instead of guessing precedence.
+    if not re.fullmatch(r"[^()]*(?:\([^()]*\)[^()]*)*", text):
+        for name in dict.fromkeys(terms[hit.group()] for hit in hits):
+            yield {"level": level, "options": [name], "minimum": 1}
+        return
     start = 0
     while start < len(hits):
         previous_end = hits[start - 1].end() if start else 0
@@ -64,7 +70,11 @@ def parse_fragment(text, level):
         # a complete choice. Keep the ordinary skill inventory in that case.
         next_start = hits[end].start() if end < len(hits) else len(text)
         suffix = text[hits[end - 1].end():next_start]
-        incomplete = re.search(r"\bor\s*$", prefix) or re.match(r"\s*,?\s*or\b", suffix)
+        incomplete = (
+            re.search(r"\bor\s*$", prefix)
+            or re.match(r"\s*,?\s*or\b", suffix)
+            or (minimum is not None and suffix.lstrip().startswith(","))
+        )
         if minimum is None and has_or:
             minimum = 1
         if not incomplete and minimum and minimum < len(options):

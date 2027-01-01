@@ -233,7 +233,14 @@ def parse_job_description(jd_text: Optional[str]) -> Dict[str, Any]:
             "has_explicit_distinction": False,
         }
 
-    lines = [l.strip() for l in raw.splitlines() if l.strip()]
+    # A new inline heading can start on the same line. Keep its content and
+    # section tag together for the experience and education extractors too.
+    lines = [
+        part.strip()
+        for line in raw.splitlines()
+        for part in re.split(r"(?<=[.;])\s+(?=[A-Za-z][A-Za-z -]{2,34}\s*:)", line)
+        if part.strip()
+    ]
     section_tags: List[str] = []
     current_section = "required"  # default baseline for unlabeled JD sections
 
