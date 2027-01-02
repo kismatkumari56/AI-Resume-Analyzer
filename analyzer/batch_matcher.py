@@ -484,7 +484,7 @@ def build_multi_role_pdf(multi_role_data: Dict[str, Any], resume_score: Optional
             )
             _pdf_write(
                 pdf,
-                f"#{role['rank']} {role['role_name']} — {role['match_percentage']}% Overall "
+                f"#{role['rank']} {role['role_name']} - {role['match_percentage']}% Overall "
                 f"({coverage_label}: {role['keyword_match_percentage']}%{sem_str}) | "
                 f"{role['fit_tier']} | {role['upskilling_effort']}"
             )

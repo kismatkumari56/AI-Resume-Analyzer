@@ -61,6 +61,7 @@ class TestMultiRolePortfolioMatcher(unittest.TestCase):
         reader = PdfReader(io.BytesIO(build_multi_role_pdf(result)))
         text = " ".join(page.extract_text() or "" for page in reader.pages)
         text = " ".join(text.split())
+        self.assertIn("#1 Backend - 75% Overall", text)
         self.assertIn("Weighted skill coverage: 75%", text)
         self.assertIn("2 of 3 skill requirements met directly", text)
         self.assertIn("Keyword: 50%", text)
