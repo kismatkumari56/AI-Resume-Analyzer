@@ -200,7 +200,7 @@
                     </p>
                     <select id="scoring_profile"
                             name="scoring_profile"
-                            style="width: 100%; padding: 12px 14px; border: 1px solid #ddd8f3; border-radius: 12px; font-family: inherit; font-size: 13px; background: #ffffff;">
+                            style="width: 100%; padding: 12px 14px; border: 1px solid var(--border, #ddd8f3); border-radius: 12px; font-family: inherit; font-size: 13px; background: var(--surface, #ffffff); color: var(--text, #2d2b38);">
                         <option value="auto" selected>Auto-Detect Best Profile (Recommended)</option>
                         {% for key, profile in scoring_profiles.items() %}
                         <option value="{{ key }}">{{ profile.label }}</option>
