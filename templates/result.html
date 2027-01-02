@@ -633,12 +633,13 @@
 
             {% if keyword_analysis.job_match.missing %}
             <p class="keyword-group-title">
-                {{ "Other job keywords" if job_match.has_choices else "Missing from your resume" }}
+                {{ "Other job keywords" if job_match.has_choices or not job_match.missing_skills else "Missing from your resume" }}
             </p>
             <div class="keyword-chips">
                 {% for item in keyword_analysis.job_match.missing %}
-                <span class="keyword-chip{% if not job_match.has_choices %} keyword-chip-missing{% endif %}">
-                    {% if not job_match.has_choices %}✗ {% endif %}{{ item.keyword }}
+                {% set is_gap = not job_match.has_choices and item.keyword in job_match.missing_skills %}
+                <span class="keyword-chip{% if is_gap %} keyword-chip-missing{% endif %}">
+                    {% if is_gap %}✗ {% endif %}{{ item.keyword }}
                     <small>{{ item.job_count }}× in job</small>
                 </span>
                 {% endfor %}
@@ -1596,9 +1597,11 @@
         </p>
         {% endif %}
 
+        {% if job_match.has_choices %}
         <p class="ats-note" style="margin-top: 20px; font-style: italic; border-top: 1px solid var(--border, #eeedf6); padding-top: 12px;">
             ✦ {{ job_match.disclaimer }}
         </p>
+        {% endif %}
     </section>
     {% endif %}
 

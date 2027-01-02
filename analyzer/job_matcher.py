@@ -342,6 +342,9 @@ def match_resume_to_job(
 
     # An unused alternative may still be required by a different group.
     exact = set(matching)
+    # A demonstrated skill already receiving direct credit cannot stand in
+    # for a second, different skill through semantic similarity.
+    available_evidence = evidence - exact
     open_groups = [
         group for group in requirements
         if len(exact.intersection(group["options"])) < group["minimum"]
@@ -366,16 +369,14 @@ def match_resume_to_job(
         semantic_kwargs = {}
         if is_multilingual:
             semantic_kwargs["prefer_multilingual"] = True
-        if has_choices:
-            semantic_kwargs["all_candidates_for"] = {
-                name for group in open_groups if len(group["options"]) > 1
-                for name in group["options"] if name in eligible_targets
-            }
+        if len(eligible_targets) > 1 or has_choices:
+            # The best candidate for two targets may be the same skill.
+            semantic_kwargs["all_candidates_for"] = eligible_targets
         semantic_result = calculate_semantic_job_match(
             resume_text=semantic_text,
             job_description=job_description,
             resume_sections=semantic_sections,
-            resume_skills=resume_skills_canonical,
+            resume_skills=sorted(available_evidence, key=str.casefold),
             missing_skills=eligible_missing,
             **semantic_kwargs,
         )
@@ -394,7 +395,7 @@ def match_resume_to_job(
         target = normalize_skill(item.get("required_skill"))
         candidate = normalize_skill(item.get("matched_skill"))
         similarity = item.get("similarity")
-        if (target in eligible_targets and candidate in evidence
+        if (target in eligible_targets and candidate in available_evidence
                 and isinstance(similarity, (int, float)) and 0 < similarity <= 100):
             semantically_related.append({
                 **item, "required_skill": target, "matched_skill": candidate,
@@ -410,7 +411,7 @@ def match_resume_to_job(
         semantic_status = "error"
         semantic_error = "Invalid semantic similarity percentage"
 
-    groups = list(evaluate_groups(requirements, matching, semantically_related))
+    groups = evaluate_groups(requirements, matching, semantically_related)
     total_required = exact_matching_count = semantic_matching_count = 0
     total_weight = weighted_score = 0.0
     gaps = {"required": [], "preferred": []}

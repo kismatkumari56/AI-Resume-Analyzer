@@ -10,9 +10,11 @@ from analyzer.skill_dictionary import (
 from analyzer.skill_taxonomy import SKILL_GRAPH, normalize_skill
 
 _NUMBER_WORDS = "zero one two three four five six seven eight nine ten".split()
-_MINIMUM = re.compile(
-    r"(?<!\w)(?:(?:at\s+least|minimum(?:\s+of)?|any)\s+)?"
-    r"(?P<count>[+-]?\d+(?:[./-]\d+)?|any|" + "|".join(_NUMBER_WORDS) + r")\s+of"
+_COUNTED_LIST = re.compile(
+    r"(?<!\w)(?:(?:at\s+least|minimum(?:\s+of)?|any|"
+    r"(?P<limit>at\s+most|up\s+to|maximum(?:\s+of)?|no\s+more\s+than))\s+)?"
+    r"(?P<count>[+-]?\d+(?:[./-]\d+)?|any|" + "|".join(_NUMBER_WORDS) + r")"
+    r"(?:\+|\s+or\s+more)?\s+of"
     r"(?:\s+the\s+following(?:\s+skills)?)?\s*:?\s*\(?\s*$", re.I,
 )
 
@@ -80,11 +82,7 @@ def _skill_spans(text):
         yield _SkillSpan(hit.start(), hit.end(), normalize_skill(aliases.get(term, term)))
 
 
-def _minimum(prefix):
-    match = _MINIMUM.search(prefix)
-    if not match:
-        return None
-    value = match["count"]
+def _minimum(value):
     if value == "any":
         return 1
     if value in _NUMBER_WORDS:
@@ -100,8 +98,11 @@ def _individual(names, level):
 
 def _list_minimum(prefix, suffix, connectors):
     """Only relax a complete list whose connectors have a clear meaning."""
-    minimum = _minimum(prefix)
-    if minimum and re.fullmatch(r",?\s*and\s*\(", suffix):
+    count = _COUNTED_LIST.search(prefix)
+    if count and count["limit"]:
+        # A ceiling on the number of examples to list imposes no minimum.
+        return 0
+    if count and re.fullmatch(r",?\s*and\s*\(", suffix):
         # A separate parenthesized requirement follows this counted list.
         suffix = ""
     # A dangling separator may hide an unknown option on either side.
@@ -110,9 +111,9 @@ def _list_minimum(prefix, suffix, connectors):
         return None
     if "and" in connectors and len(connectors) > 1:
         return None
-    if minimum is None and "or" in connectors:
-        return 1
-    return minimum
+    if count:
+        return _minimum(count["count"]) or None
+    return 1 if "or" in connectors else None
 
 
 def parse_fragment(text, level):
@@ -156,7 +157,7 @@ def parse_fragment(text, level):
         options = list(dict.fromkeys(hit.name for hit in hits[start:end]))
         if minimum and minimum <= len(options):
             yield {"level": level, "options": options, "minimum": minimum}
-        else:
+        elif minimum != 0:
             yield from _individual(options, level)
         start = end
 
@@ -219,7 +220,7 @@ def outstanding_requirements(groups):
 
 
 def evaluate_groups(groups, matching, related):
-    """Count evidence once per group, preferring exact to semantic matches.
+    """Reserve direct matches first, then award each related skill once.
 
     A related skill may improve the weighted score, but cannot by itself
     demonstrate an explicit choice. Keep unresolved choices actionable.
@@ -229,37 +230,42 @@ def evaluate_groups(groups, matching, related):
     for item in related:
         by_option.setdefault(item["required_skill"], []).append(item)
 
-    for group in groups:
+    results = []
+    candidates = []
+    for index, group in enumerate(groups):
         options = group["options"]
         minimum = group["minimum"]
         matched = [name for name in options if name in exact]
         unmatched = [name for name in options if name not in exact]
         needed = max(0, minimum - len(matched))
-        order = {name: index for index, name in enumerate(unmatched)}
-        candidates = [item for name in unmatched for item in by_option.get(name, ())]
-        # Prefer the highest similarity, then JD order and canonical skill name.
-        candidates.sort(key=lambda item: (
-            -item["similarity"], order[item["required_skill"]], item["matched_skill"].casefold()
-        ))
-        used = set(matched)
-        credited = set()
-        partial = []
-        for item in candidates:
-            if len(partial) == needed:
-                break
-            target = item["required_skill"]
-            evidence = item["matched_skill"]
-            if target in credited or evidence in used:
-                continue
-            partial.append(item)
-            credited.add(target)
-            used.add(evidence)
-
-        yield {
+        results.append({
             **group,
             "label": choice_label(options, minimum),
             "matched": matched,
             "remaining": needed,
             "gap": choice_label(unmatched, needed) if needed else None,
-            "related": partial,
-        }
+            "related": [],
+        })
+        if needed:
+            for position, name in enumerate(unmatched):
+                for item in by_option.get(name, ()):
+                    candidates.append((index, position, item))
+
+    # Prioritize required skills, then similarity. Break ties by job order
+    # and canonical skill name, independent of the model's return order.
+    candidates.sort(key=lambda row: (
+        results[row[0]]["level"] != "required", -row[2]["similarity"],
+        row[0], row[1], row[2]["matched_skill"].casefold(),
+    ))
+    used = set(exact)
+    credited = set()
+    for index, _, item in candidates:
+        group = results[index]
+        target = item["required_skill"]
+        evidence = item["matched_skill"]
+        if len(group["related"]) >= group["remaining"] or target in credited or evidence in used:
+            continue
+        group["related"].append(item)
+        credited.add(target)
+        used.add(evidence)
+    return results

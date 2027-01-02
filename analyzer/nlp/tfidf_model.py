@@ -31,7 +31,8 @@ class TFIDFModel(BaseNLPModel):
 
     def _tokenize(self, text: str) -> List[str]:
         """Extract lowercase word unigrams and bigrams for context-aware matching."""
-        words = [w.lower() for w in re.findall(r"\b[a-zA-Z0-9_+#.-]+\b", text) if w.strip()]
+        # A word boundary alone drops suffixes such as the ++ in C++ or # in C#.
+        words = re.findall(r"\b[a-z0-9_+#.-]*[a-z0-9_+#]", text.lower())
         if not words:
             return []
 

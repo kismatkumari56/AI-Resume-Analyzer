@@ -107,6 +107,22 @@ def test_mixed_priorities(no_embeddings, separator, skills, preferred, expected_
     assert parse_job_description(jd)["requirement_groups"] == [LANGUAGE, expected_group]
 
 
+@pytest.mark.parametrize("prefix", ["At most two of", "Up to 2 of", "A maximum of 2 of",
+                                    "No more than two of"])
+def test_upper_limits_do_not_create_mandatory_skills(no_embeddings, prefix):
+    jd = f"Required: Git. List {prefix} Python, Java, SQL."
+    result = match_resume_to_job(["Git"], jd)
+    assert result["total_required"] == 1
+    assert result["keyword_match_percentage"] == 100
+    assert result["missing_skills"] == []
+
+
+@pytest.mark.parametrize("prefix", ["Two or more of", "2+ of", "No fewer than two of"])
+def test_explicit_minimum_phrasing(prefix):
+    parsed = parse_job_description(f"{prefix} Python, Java, SQL")
+    assert parsed["requirement_groups"] == [TWO_OF_THREE]
+
+
 def test_distinct_choices_repeated_in_reverse_order_count_once(no_embeddings):
     jd = "Python or Java\nJava or Python\nRequired: SQL"
     assert parse_job_description(jd)["requirement_groups"] == [LANGUAGE, group("SQL")]
@@ -464,8 +480,9 @@ def test_group_credit_rounds_only_after_combining_candidate_scores(monkeypatch):
     monkeypatch.setattr("analyzer.semantic_matcher._MODEL", TFIDFModel())
     # Two qualifying pairs in a three-target by two-candidate comparison.
     scores = [0.806, 0, 0, 0.816, 0, 0]
-    with patch("analyzer.semantic_matcher.compute_cosine_similarity", side_effect=scores):
+    with patch.object(TFIDFModel, "compute_similarity", side_effect=scores) as similarity:
         result = match_resume_to_job(["Java", "Python"], "Two of CSS, Git, AWS")
+    assert similarity.call_count == len(scores)
     assert result["keyword_match_percentage"] == 81  # mean of 80.6 and 81.6
     assert [item["similarity"] for item in result["semantically_related_skills"]] == [82, 81]
 
@@ -559,6 +576,9 @@ def test_keyword_tips_distinguish_choices_from_independent_gaps(
 @pytest.mark.parametrize("jd, evidence, unused", [
     ("Google Cloud Platform or Azure", "Azure", "Google Cloud"),
     ("Python or Java. Benefits: Docker or AWS", "Python", "Docker"),
+    ("Required: Git. List up to 2 of Python, Java, SQL.", "Git", "Java"),
+    ("List at most two of Python, Java, SQL", "Git", "Java"),
+    ("Required: Git. Benefits: AWS or Docker", "Git", "Docker"),
 ])
 def test_literal_words_outside_open_requirements_do_not_become_advice(
         client, jd, evidence, unused):
@@ -568,6 +588,19 @@ def test_literal_words_outside_open_requirements_do_not_become_advice(
     assert data["job_match"]["missing_skills"] == []
     assert unused in [item["keyword"] for item in data["keywords"]["job_match"]["missing"]]
     assert all(unused not in tip for tip in data["keywords"]["tips"])
+
+
+def test_keyword_card_only_flags_actual_skill_gaps(client):
+    response = client.post("/analyze", data={
+        "resume": sample_pdf("Git"),
+        "job_description": "Required: Git and SQL. List at most two of Python, Java, Docker.",
+    })
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "✗ SQL" in html
+    assert "✗ Java" not in html
+    tips = html.split(">What to do</h3>", 1)[1].split("</section>", 1)[0]
+    assert "SQL" in tips and "Java" not in tips
 
 
 @pytest.mark.parametrize("make_resume", [sample_pdf, sample_docx])
@@ -677,6 +710,15 @@ def test_api_and_pdf_upload_agree_on_satisfied_choice(client):
     assert 'id="learningPlanCard"' not in html
     tips = html.split(">What to do</h3>", 1)[1].split("</section>", 1)[0]
     assert "Java" not in tips
+
+
+@pytest.mark.parametrize("jd", ["Python and Java", "Seeking a punctual person to welcome visitors."])
+def test_ordinary_job_match_shows_hiring_disclaimer_once(client, jd):
+    response = client.post("/analyze", data={"resume": sample_pdf("Python"), "job_description": jd})
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    card = html.split("<h2>Job Description Match</h2>", 1)[1].split("</section>", 1)[0]
+    assert card.count("does not represent guaranteed hiring probability") == 1
 
 
 @pytest.mark.parametrize("jd, skills, phrase, keywords, gap", [

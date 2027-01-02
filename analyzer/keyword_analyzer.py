@@ -427,8 +427,8 @@ def _make_tips(keywords, job_match, requirement_groups):
                 "Try different wording or remove some repeats."
             )
 
-    has_choices = any(len(group["options"]) > 1 for group in requirement_groups)
-    if has_choices:
+    has_choices = any(len(group["options"]) > 1 for group in requirement_groups or ())
+    if requirement_groups is not None:
         # Literal misses can be unused options, fragments of aliases or boilerplate.
         # Only an evaluated gap is a reason to suggest additional evidence.
         for target in outstanding_requirements(requirement_groups):
@@ -462,10 +462,11 @@ def _make_tips(keywords, job_match, requirement_groups):
 # ------------------------------------------------------------------
 
 def analyze_keywords(resume_text, job_description="", resume_sections=None, *,
-                     requirement_groups=()):
+                     requirement_groups=None):
     """Analyze the keywords of a resume (and compare with a job description).
 
-    Evaluated requirement groups refine advice without changing keyword counts.
+    An empty list means that the matcher found no requirements. Standalone
+    callers that omit groups retain the original word-based advice.
 
     Returns a dictionary:
         total_words            number of words in the resume
