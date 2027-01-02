@@ -53,7 +53,7 @@ def build_analysis_payload(
     detected_sections = get_detected_sections(text or "")
     recommendations = generate_recommendations(text or "")
     job_match = (
-        match_resume_to_job(text or "", job_description)
+        match_resume_to_job(skills, job_description, resume_text=text)
         if job_description and job_description.strip()
         else None
     )
@@ -184,7 +184,7 @@ def format_as_markdown(payload: Dict[str, Any]) -> str:
             "",
             "## Job Match",
             f"- **Match Percentage:** {job_match.get('match_percentage', 0)}%",
-            f"- **Matched Skills:** {', '.join(job_match.get('matched_skills') or []) or 'None'}",
+            f"- **Matched Skills:** {', '.join(job_match.get('matching_skills') or []) or 'None'}",
             f"- **Missing Skills:** {', '.join(job_match.get('missing_skills') or []) or 'None'}",
         ])
 
