@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import numpy as np
 
+from analyzer.nlp.tfidf_model import TFIDFModel
 from analyzer.semantic_matcher import (
     compute_cosine_similarity,
     generate_embedding,
@@ -20,6 +21,56 @@ from analyzer.job_matcher import (
 
 
 class TestSemanticMatcher(unittest.TestCase):
+
+    def test_exact_skill_cannot_also_supply_a_different_requirement(self):
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=TFIDFModel()):
+            result = match_resume_to_job(["Azure"], "Azure and AWS")
+            self.assertEqual(result["missing_skills"], ["AWS"])
+            self.assertEqual(result["total_matching"], 1)
+            self.assertEqual(result["keyword_match_percentage"], 50)
+            self.assertEqual(result["semantically_related_skills"], [])
+
+            # An unused, related skill can still supply partial credit.
+            other = match_resume_to_job(["Azure", "GCP"], "Azure and AWS")
+            self.assertEqual(other["semantically_related_skills"][0]["matched_skill"], "GCP")
+            self.assertGreater(other["keyword_match_percentage"], 50)
+
+    def test_tfidf_skill_scores_do_not_depend_on_hashed_vector_collisions(self):
+        # A single bucket guarantees a collision for at least two of these words.
+        model = TFIDFModel(vector_dim=1)
+        terms = ["Flask", "Docker", "SQL"]
+        for skill in terms:
+            alternatives = [other for other in terms if other != skill]
+            self.assertEqual(identify_semantically_related_skills(
+                [skill], alternatives, model=model
+            ), [])
+            for other in alternatives:
+                self.assertEqual(calculate_section_similarities(
+                    {"skills": skill}, other, model=model
+                ), {"Skills": 0})
+
+    def test_related_evidence_is_spent_once_across_requirements(self):
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=TFIDFModel()):
+            jd = "Preferred: Oracle. Required: SQL"
+            one = match_resume_to_job(["PostgreSQL"], jd)
+            self.assertEqual(one["total_matching"], 1)
+            self.assertEqual(one["missing_skills"], ["Oracle"])
+            self.assertEqual(one["keyword_match_percentage"], 57)
+            both = match_resume_to_job(["PostgreSQL", "MySQL"], jd)
+            related = both["semantically_related_skills"]
+            self.assertEqual({pair["matched_skill"] for pair in related}, {"PostgreSQL", "MySQL"})
+            self.assertEqual(both["missing_skills"], [])
+            self.assertEqual(both["keyword_match_percentage"], 85)
+
+    def test_tfidf_distinguishes_language_suffixes(self):
+        model = TFIDFModel()
+        for name in ["C", "C#", "C++"]:
+            for other in ["C", "C#", "C++"]:
+                self.assertEqual(model.compute_similarity(name, other), float(name == other))
+        self.assertEqual(model.compute_similarity("C++.", "C++"), 1.0)
+        self.assertEqual(identify_semantically_related_skills(
+            ["C#"], ["C++", "C"], model=model
+        ), [])
 
     def test_compute_cosine_similarity_identical_vectors(self):
         v = np.array([1.0, 2.0, 3.0])

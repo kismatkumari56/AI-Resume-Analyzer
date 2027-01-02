@@ -48,6 +48,23 @@ class CliRunnerTests(unittest.TestCase):
         self.assertIsInstance(payload["recommendations"], list)
         self.assertIsNone(payload["job_match"])
 
+    def test_cli_matches_extracted_skills_and_shows_them_in_markdown(self):
+        text = "Sample Applicant\nSkills\nPython\nProjects\nBuilt reports for a team."
+        for jd, expected, missing in [
+            ("Python or Java", 100, []),
+            ("Python and Java", 50, ["Java"]),
+            ("At least two of Python, Java, SQL", 50, ["Java or SQL"]),
+        ]:
+            with self.subTest(jd=jd):
+                payload = build_analysis_payload(text, job_description=jd)
+                match = payload["job_match"]
+                self.assertEqual(match["matching_skills"], ["Python"])
+                self.assertEqual(match["keyword_match_percentage"], expected)
+                self.assertEqual(match["missing_skills"], missing)
+                report = format_as_markdown(payload)
+                self.assertIn("**Matched Skills:** Python", report)
+                self.assertIn("**Missing Skills:** " + (", ".join(missing) or "None"), report)
+
     def test_cli_single_file_json_and_md_output(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             resume_path = os.path.join(tmpdir, "resume.txt")

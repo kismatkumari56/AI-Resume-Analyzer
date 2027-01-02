@@ -18,6 +18,7 @@ import re
 from collections import Counter
 
 from analyzer.acronym_normalizer import expand_equivalents, find_term_in_text
+from analyzer.requirement_groups import outstanding_requirements
 from analyzer.skills_extractor import SKILLS
 
 
@@ -414,7 +415,7 @@ def extract_section_keywords(resume_sections, wanted_job_keywords=None):
     return section_results, cross_section_keywords
 
 
-def _make_tips(keywords, job_match):
+def _make_tips(keywords, job_match, requirement_groups):
     """Write short, plain-English advice based on the results."""
     tips = []
 
@@ -426,20 +427,31 @@ def _make_tips(keywords, job_match):
                 "Try different wording or remove some repeats."
             )
 
-    if job_match and job_match["missing"]:
-        names = ", ".join(item["keyword"] for item in job_match["missing"][:6])
+    has_choices = any(len(group["options"]) > 1 for group in requirement_groups or ())
+    if requirement_groups is not None:
+        # Literal misses can be unused options, fragments of aliases or boilerplate.
+        # Only an evaluated gap is a reason to suggest additional evidence.
+        for target in outstanding_requirements(requirement_groups):
+            if "action" in target:
+                tips.append(f"{target['action']}. Describe work that demonstrates your selection.")
+            else:
+                tips.append(f"If you have used {target['skill']}, describe it in a project.")
+    elif job_match and job_match["missing"]:
+        names = [item["keyword"] for item in job_match["missing"][:6]]
         tips.append(
             "Add these job keywords if you really have the skill or "
-            f"experience: {names}."
+            f"experience: {', '.join(names)}."
         )
 
-    if not keywords:
+    if not keywords and not has_choices:
         tips.append(
             "No clear keywords were found. Add a Skills section that lists "
             "your tools and technologies."
         )
 
-    if not tips:
+    if not tips and has_choices:
+        tips.append("No additional keywords are needed for the listed skill choices.")
+    elif not tips:
         tips.append("Your keywords look natural and well spread. Nice work.")
 
     return tips
@@ -449,8 +461,12 @@ def _make_tips(keywords, job_match):
 # Main function
 # ------------------------------------------------------------------
 
-def analyze_keywords(resume_text, job_description="", resume_sections=None):
+def analyze_keywords(resume_text, job_description="", resume_sections=None, *,
+                     requirement_groups=None):
     """Analyze the keywords of a resume (and compare with a job description).
+
+    An empty list means that the matcher found no requirements. Standalone
+    callers that omit groups retain the original word-based advice.
 
     Returns a dictionary:
         total_words            number of words in the resume
@@ -515,7 +531,7 @@ def analyze_keywords(resume_text, job_description="", resume_sections=None):
         "repeated_total": sum(1 for k in keywords if k["status"] == "repeated"),
         "overused_total": sum(1 for k in keywords if k["status"] == "overused"),
         "job_match": job_match,
-        "tips": _make_tips(keywords, job_match),
+        "tips": _make_tips(keywords, job_match, requirement_groups),
         "rules": {
             "repeated_count": REPEATED_MIN_COUNT,
             "overused_count": OVERUSED_MIN_COUNT,

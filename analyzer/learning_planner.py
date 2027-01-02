@@ -10,6 +10,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from analyzer.requirement_groups import outstanding_requirements
 from analyzer.skills_extractor import SKILL_CATEGORIES
 
 CATEGORY_HOURS: Dict[str, int] = {
@@ -119,6 +120,22 @@ def _estimate_jd_impact(
                 if PREFERRED_CONTEXT_RE.search(line):
                     preferred_hits += 1
 
+    score, tier = _impact_rating(base, mentions, required_hits, preferred_hits, order_index)
+    hours = CATEGORY_HOURS.get(category, 8)
+    deliverable_template = CATEGORY_DELIVERABLES.get(category, CATEGORY_DELIVERABLES["Specialized Skills"])
+
+    return {
+        "skill": skill,
+        "category": category,
+        "impact_score": score,
+        "impact_tier": tier,
+        "jd_mentions": mentions,
+        "estimated_hours": hours,
+        "deliverable": deliverable_template.format(skill=skill),
+    }
+
+
+def _impact_rating(base, mentions, required_hits, preferred_hits, order_index):
     score = base
     if mentions >= 2:
         score += min(25, (mentions - 1) * 12)
@@ -140,17 +157,41 @@ def _estimate_jd_impact(
     else:
         tier = "Low"
 
-    hours = CATEGORY_HOURS.get(category, 8)
-    deliverable_template = CATEGORY_DELIVERABLES.get(category, CATEGORY_DELIVERABLES["Specialized Skills"])
+    return score, tier
+
+
+def _estimate_choice(target, order_index):
+    """Estimate the least effort needed without choosing skills for the user."""
+    categories = [
+        _SKILL_CATEGORY_MAP.get(name.lower(), "Specialized Skills")
+        for name in target["options"]
+    ]
+    hours = sorted(
+        CATEGORY_HOURS.get(category, CATEGORY_HOURS["Specialized Skills"])
+        for category in categories
+    )
+    minimum_hours = sum(hours[:target["remaining"]])
+    # Rank the group once, using its strongest category and the parsed priority.
+    base = max(
+        CATEGORY_BASE_PRIORITY.get(category, CATEGORY_BASE_PRIORITY["Specialized Skills"])
+        for category in categories
+    )
+    score, tier = _impact_rating(
+        base, 1, target["level"] == "required", target["level"] == "preferred", order_index
+    )
 
     return {
-        "skill": skill,
-        "category": category,
+        **target,
+        "category": "Skill choice",
         "impact_score": score,
         "impact_tier": tier,
-        "jd_mentions": mentions,
-        "estimated_hours": hours,
-        "deliverable": deliverable_template.format(skill=skill),
+        "jd_mentions": 1,
+        "estimated_hours": minimum_hours,
+        "is_minimum_estimate": True,
+        "deliverable": (
+            f"{target['action']}. Build a small project using your selection "
+            "and document what it demonstrates."
+        ),
     }
 
 
@@ -158,24 +199,31 @@ def build_learning_plan(
     missing_skills: Optional[List[str]],
     job_description: str = "",
     weeks: Optional[int] = None,
+    *,
+    requirement_groups: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Build a 4-week or 8-week milestone study plan prioritized by JD impact."""
-    cleaned_skills: List[str] = []
-    seen_lower = set()
-    for s in (missing_skills or []):
-        name = str(s).strip()
-        if name and name.lower() not in seen_lower:
-            seen_lower.add(name.lower())
-            cleaned_skills.append(name)
+    """Build a study plan, optionally using the matcher's evaluated choices."""
+    groups = requirement_groups or []
+    if any(len(group["options"]) > 1 for group in groups):
+        targets = list(outstanding_requirements(groups))
+    else:
+        targets = []
+        seen_lower = set()
+        for s in (missing_skills or []):
+            name = str(s).strip()
+            if name and name.lower() not in seen_lower:
+                seen_lower.add(name.lower())
+                targets.append({"skill": name})
 
+    total_skills = sum(target.get("remaining", 1) for target in targets)
     if weeks is None:
-        target_weeks = 8 if len(cleaned_skills) > 6 else 4
+        target_weeks = 8 if total_skills > 6 else 4
     else:
         if weeks not in (4, 8):
             raise ValueError("Learning plan duration must be 4 or 8 weeks.")
         target_weeks = weeks
 
-    if not cleaned_skills:
+    if not targets:
         return {
             "has_gaps": False,
             "duration_weeks": target_weeks,
@@ -187,8 +235,9 @@ def build_learning_plan(
         }
 
     assessed = [
-        _estimate_jd_impact(skill, job_description, idx)
-        for idx, skill in enumerate(cleaned_skills)
+        _estimate_choice(target, idx) if "options" in target
+        else _estimate_jd_impact(target["skill"], job_description, idx)
+        for idx, target in enumerate(targets)
     ]
     assessed.sort(key=lambda item: (-item["impact_score"], -item["jd_mentions"], item["skill"].lower()))
 
@@ -217,16 +266,26 @@ def build_learning_plan(
         items = week_buckets[w_idx]
         if items:
             wk_hours = sum(i["estimated_hours"] for i in items)
-            checkpoints = [f"{i['skill']}: {i['deliverable']}" for i in items]
+            checkpoints = [
+                i["deliverable"] if "options" in i else f"{i['skill']}: {i['deliverable']}"
+                for i in items
+            ]
             focus_skills = [i["skill"] for i in items]
             mode = "Skill Acquisition"
         else:
             # Consolidation/review week when fewer skills than weeks
             wk_hours = 4
             prev_skills = [s for prev in week_buckets[:w_idx] for s in prev]
-            anchor = prev_skills[-1]["skill"] if prev_skills else assessed[0]["skill"]
+            previous = prev_skills[-1] if prev_skills else assessed[0]
+            if "options" in previous:
+                review = "Write a resume bullet showing how you used your chosen skills and what improved."
+            else:
+                review = (
+                    f"Consolidate {previous['skill']} concepts into a measurable "
+                    "resume project bullet with test coverage."
+                )
             checkpoints = [
-                f"Consolidate {anchor} concepts into a measurable resume project bullet with test coverage.",
+                review,
                 "Run a self-assessment quiz and update your GitHub README / portfolio links.",
             ]
             focus_skills = []
@@ -244,15 +303,23 @@ def build_learning_plan(
         })
 
     avg_hours = math.ceil(total_hours / target_weeks)
-    summary = (
-        f"{target_weeks}-week roadmap covering {len(assessed)} missing skill(s) "
-        f"(~{total_hours} total hours, ~{avg_hours} hrs/week)."
-    )
+    has_choices = any("options" in item for item in assessed)
+    if has_choices:
+        summary = (
+            f"The {target_weeks}-week plan has a minimum estimate of {total_hours} hours, "
+            "including practice. Choosing other options may take longer."
+        )
+    else:
+        summary = (
+            f"{target_weeks}-week roadmap covering {total_skills} missing skill(s) "
+            f"(~{total_hours} total hours, ~{avg_hours} hrs/week)."
+        )
 
     return {
         "has_gaps": True,
         "duration_weeks": target_weeks,
-        "total_skills": len(assessed),
+        "total_skills": total_skills,
+        **({"is_minimum_estimate": True} if has_choices else {}),
         "total_estimated_hours": total_hours,
         "avg_weekly_hours": avg_hours,
         "prioritized_skills": assessed,
@@ -267,11 +334,15 @@ def export_learning_plan_markdown(plan: Optional[Dict[str, Any]]) -> str:
         msg = (plan or {}).get("summary") or "No skill gaps identified."
         return f"# Skill-Gap Learning Plan\n\n{msg}\n"
 
+    effort = (
+        "Minimum Estimated Effort" if plan.get("is_minimum_estimate") else "Total Estimated Effort"
+    )
     lines: List[str] = [
         f"# {plan['duration_weeks']}-Week Skill-Gap Learning Plan",
         "",
         f"**Summary:** {plan['summary']}",
-        f"**Total Missing Skills:** {plan['total_skills']} | **Total Estimated Effort:** {plan['total_estimated_hours']} hrs",
+        f"**Total Missing Skills:** {plan['total_skills']} | "
+        f"**{effort}:** {plan['total_estimated_hours']} hrs",
         "",
         "## Prioritized Skills (By JD Impact)",
         "",
@@ -280,8 +351,10 @@ def export_learning_plan_markdown(plan: Optional[Dict[str, Any]]) -> str:
     ]
 
     for idx, item in enumerate(plan.get("prioritized_skills", []), start=1):
+        qualifier = "minimum " if item.get("is_minimum_estimate") else ""
         lines.append(
-            f"| {idx} | {item['skill']} | {item['category']} | {item['impact_tier']} ({item['impact_score']}) | {item['estimated_hours']}h |"
+            f"| {idx} | {item.get('action', item['skill'])} | {item['category']} | "
+            f"{item['impact_tier']} ({item['impact_score']}) | {qualifier}{item['estimated_hours']}h |"
         )
 
     lines.append("")

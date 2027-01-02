@@ -32,6 +32,26 @@ def _criteria(data):
                 yield f"{name}: {formulas[name]}"
 
 
+def _choice_summary(match):
+    """Use the same direct count, evidence and outstanding choices in both exports."""
+    yield (f"{match['exact_matching_count']} of {match['total_required']} "
+           "skill requirements met directly.")
+    yield f"Weighted skill coverage: {match['keyword_match_percentage']}%"
+    for group in match["requirement_groups"]:
+        label = group["label"]
+        evidence = ", ".join(group["matched"])
+        if not group["remaining"]:
+            detail = f"{label} - Met by {evidence}"
+        elif len(group["options"]) > 1:
+            prefix = f"{label} - Found {evidence} - " if evidence else ""
+            detail = f"{prefix}Choose {group['gap']}"
+        elif group["related"]:
+            detail = f"{label} - Related experience with {group['related'][0]['matched_skill']}"
+        else:
+            detail = f"{label} - No match found"
+        yield f"{group['level'].capitalize()}: {detail}"
+
+
 def _write(pdf, text):
     # The built-in PDF font only knows Latin-1 characters, others become "?"
     text = str(text).encode("latin-1", "replace").decode("latin-1")
@@ -103,17 +123,23 @@ def build_report(data):
     match = data.get("job_match") or {}
     if match.get("has_job_description"):
         _heading(pdf, "Job Description Match")
-        _write(pdf, f"{match.get('match_percentage', 0)}% match: "
-                    f"{match.get('total_matching', 0)} of "
-                    f"{match.get('total_required', 0)} required skills found.")
-        _write(pdf, "Matching skills: " + (", ".join(match.get("matching_skills", [])) or "None"))
+        if match.get("has_choices"):
+            _write(pdf, f"{match['match_percentage']}% overall match")
+            for line in _choice_summary(match):
+                _write(pdf, line)
+        else:
+            _write(pdf, f"{match.get('match_percentage', 0)}% match: "
+                        f"{match.get('total_matching', 0)} of "
+                        f"{match.get('total_required', 0)} required skills found.")
+            _write(pdf, "Matching skills: " + (", ".join(match.get("matching_skills", [])) or "None"))
         if match.get("semantically_related_skills"):
             semantic_items = [
                 f"{s['required_skill']} (~ {s['matched_skill']}, {s.get('similarity', 0)}%)"
                 for s in match["semantically_related_skills"]
             ]
             _write(pdf, "Semantically related skills: " + ", ".join(semantic_items))
-        _write(pdf, "Missing skills: " + (", ".join(match.get("missing_skills", [])) or "None"))
+        if not match.get("has_choices"):
+            _write(pdf, "Missing skills: " + (", ".join(match.get("missing_skills", [])) or "None"))
 
     impact = data.get("impact_analysis") or {}
     if impact.get("total_bullets"):
@@ -260,11 +286,14 @@ def build_txt_report(data):
         lines.append("JOB DESCRIPTION MATCH")
         lines.append(divider_single)
         lines.append(f"Match Score: {match.get('match_percentage', 0)}%")
-        lines.append(f"Required Skills Found: {match.get('total_matching', 0)} of {match.get('total_required', 0)}")
-        matching_skills = match.get("matching_skills") or []
-        missing_skills = match.get("missing_skills") or []
-        lines.append(f"Matching Skills: {', '.join(matching_skills) if matching_skills else 'None'}")
-        lines.append(f"Missing Skills: {', '.join(missing_skills) if missing_skills else 'None'}")
+        if match.get("has_choices"):
+            lines.extend(_choice_summary(match))
+        else:
+            lines.append(f"Required Skills Found: {match.get('total_matching', 0)} of {match.get('total_required', 0)}")
+            matching_skills = match.get("matching_skills") or []
+            missing_skills = match.get("missing_skills") or []
+            lines.append(f"Matching Skills: {', '.join(matching_skills) if matching_skills else 'None'}")
+            lines.append(f"Missing Skills: {', '.join(missing_skills) if missing_skills else 'None'}")
         if match.get("semantic_match_percentage") is not None:
             lines.append(f"Semantic Alignment: {match.get('semantic_match_percentage')}%")
         lines.append("")

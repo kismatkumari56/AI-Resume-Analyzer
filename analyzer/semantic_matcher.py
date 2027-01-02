@@ -15,6 +15,7 @@ except ImportError:
 
 from analyzer.embedding_cache import current_cache, embedding_scope
 from analyzer.nlp.base import BaseNLPModel
+from analyzer.nlp.tfidf_model import TFIDFModel
 from analyzer.nlp.transformer_model import SentenceTransformerModel
 
 logger = logging.getLogger(__name__)
@@ -344,19 +345,14 @@ def calculate_section_similarities(
         return {}
 
     try:
-        jd_embedding = generate_embedding(job_description, model=active_model)
-        if jd_embedding is None:
-            return {}
-
         results: Dict[str, int] = {}
         for sec_key, sec_title in RELEVANT_SECTIONS:
             sec_text = resume_sections.get(sec_key, "")
             if not sec_text or not sec_text.strip():
                 continue
 
-            sec_embedding = generate_embedding(sec_text, model=active_model)
-            if sec_embedding is not None:
-                sim = compute_cosine_similarity(sec_embedding, jd_embedding)
+            sim = calculate_text_similarity(sec_text, job_description, model=active_model)
+            if sim is not None:
                 results[sec_title] = round(sim * 100)
 
         return results
@@ -372,6 +368,8 @@ def identify_semantically_related_skills(
     candidate_skills: List[str],
     threshold: float = DEFAULT_SEMANTIC_THRESHOLD,
     model=None,
+    *,
+    all_candidates_for: Optional[Set[str]] = None,
 ) -> List[Dict]:
     """Identify semantically related skills between missing job requirements and resume skills.
 
@@ -383,6 +381,8 @@ def identify_semantically_related_skills(
         candidate_skills: List of skills extracted from the candidate's resume.
         threshold: Minimum cosine similarity score (0.0 to 1.0) to qualify as related.
         model: Optional SentenceTransformer instance.
+        all_candidates_for: Targets that need every qualifying pair at
+            full precision. Other targets retain their single best match.
 
     Returns:
         List of dictionaries with keys:
@@ -398,33 +398,31 @@ def identify_semantically_related_skills(
         return []
 
     try:
-        # Generate embeddings for candidate skills
-        candidate_embeddings = []
-        valid_candidates = []
-        for cand in candidate_skills:
-            cand_emb = generate_embedding(cand, model=active_model)
-            if cand_emb is not None:
-                candidate_embeddings.append(cand_emb)
-                valid_candidates.append(cand)
-
-        if not valid_candidates:
-            return []
-
         related: List[Dict] = []
         for req in unmatched_skills:
-            req_emb = generate_embedding(req, model=active_model)
-            if req_emb is None:
-                continue
-
             best_sim = -1.0
             best_cand = None
+            keep_all = all_candidates_for and req in all_candidates_for
 
-            for cand_name, cand_emb in zip(valid_candidates, candidate_embeddings):
-                sim = compute_cosine_similarity(req_emb, cand_emb)
+            for cand_name in candidate_skills:
+                # Use the model's term comparison for TF-IDF. Dense hashed
+                # vectors can make unrelated single-word skills identical.
+                sim = calculate_text_similarity(req, cand_name, model=active_model)
+                if sim is None:
+                    continue
                 # Combine embedding similarity with recognized domain priors
                 prior = _domain_semantic_prior(req, cand_name)
                 combined_sim = max(float(sim), prior)
-                if combined_sim > best_sim:
+                # The best candidate may already have filled a different slot
+                # in this choice. Reuse these comparisons rather than rerun NLP.
+                if keep_all:
+                    if combined_sim >= threshold:
+                        related.append({
+                            "required_skill": req,
+                            "matched_skill": cand_name,
+                            "similarity": combined_sim * 100,
+                        })
+                elif combined_sim > best_sim:
                     best_sim = combined_sim
                     best_cand = cand_name
 
@@ -451,6 +449,8 @@ def calculate_semantic_job_match(
     missing_skills: Optional[List[str]] = None,
     model=None,
     prefer_multilingual: bool = False,
+    *,
+    all_candidates_for: Optional[Set[str]] = None,
 ) -> Dict:
     """Perform comprehensive semantic matching between resume and job description.
 
@@ -461,6 +461,7 @@ def calculate_semantic_job_match(
         resume_skills: List of detected candidate skills.
         missing_skills: Required skills missing by exact keyword matching.
         model: Optional SentenceTransformer instance.
+        all_candidates_for: Unresolved skill targets needing distinct evidence.
 
     Returns:
         Dictionary containing:
@@ -509,7 +510,8 @@ def calculate_semantic_job_match(
         if missing_skills and resume_skills:
             inputs.extend(resume_skills)
             inputs.extend(missing_skills)
-        _prefetch(active_model, inputs)
+        if not isinstance(active_model, TFIDFModel):
+            _prefetch(active_model, inputs)
 
         if text_to_compare:
             sim_raw = calculate_text_similarity(
@@ -533,6 +535,7 @@ def calculate_semantic_job_match(
             missing_skills or [],
             resume_skills or [],
             model=active_model,
+            all_candidates_for=all_candidates_for,
         )
 
         return {
