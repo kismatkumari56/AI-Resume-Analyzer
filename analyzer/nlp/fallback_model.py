@@ -6,12 +6,11 @@ generate deterministic fixed-dimension vector representations.
 """
 
 import math
-import re
 from collections import Counter
 from typing import List, Optional
 import numpy as np
 
-from analyzer.nlp.base import BaseNLPModel
+from analyzer.nlp.base import BaseNLPModel, stable_hash, tokenize_technical_text
 
 
 class FallbackNLPModel(BaseNLPModel):
@@ -29,8 +28,8 @@ class FallbackNLPModel(BaseNLPModel):
         return True
 
     def _tokenize(self, text: str) -> List[str]:
-        """Split text into lowercase alphanumeric word tokens."""
-        return [w.lower() for w in re.findall(r"\b[a-zA-Z0-9_+#.-]+\b", text) if w.strip()]
+        """Split text into lowercase technical word tokens."""
+        return tokenize_technical_text(text)
 
     def generate_embedding(self, text: Optional[str]) -> Optional[np.ndarray]:
         """Generate a deterministic pseudo-embedding via feature hashing.
@@ -48,10 +47,10 @@ class FallbackNLPModel(BaseNLPModel):
         vector = np.zeros(self._vector_dim, dtype=np.float32)
 
         for token, count in counts.items():
-            # Stable string hash modulo vector dimension
-            idx = abs(hash(token)) % self._vector_dim
+            # Process-independent hash modulo vector dimension
+            idx = stable_hash(token) % self._vector_dim
             # Feature sign hash for unbiased variance
-            sign = 1 if (abs(hash(token + "_sign")) % 2 == 0) else -1
+            sign = 1 if (stable_hash(token + "_sign") % 2 == 0) else -1
             vector[idx] += sign * count
 
         norm = np.linalg.norm(vector)
