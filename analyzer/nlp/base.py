@@ -4,8 +4,33 @@ Defines the contract that all NLP model implementations must satisfy.
 """
 
 from abc import ABC, abstractmethod
-from typing import Optional
+import hashlib
+import re
+from typing import List, Optional
 import numpy as np
+
+# Keep technical suffixes/prefixes (c++, c#, .net, node.js) while dropping
+# surrounding sentence punctuation.
+_TOKEN_PATTERN = re.compile(r"\.?[a-zA-Z0-9_][a-zA-Z0-9_+#]*(?:[.-][a-zA-Z0-9_+#]+)*\+?")
+
+
+def stable_hash(value: str) -> int:
+    """Return a deterministic 64-bit integer hash independent of PYTHONHASHSEED."""
+    digest = hashlib.blake2b(value.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big")
+
+
+def tokenize_technical_text(text: str) -> List[str]:
+    """Extract lowercase technical tokens without stripping +, #, or leading dots."""
+    tokens: List[str] = []
+    for match in _TOKEN_PATTERN.finditer(text):
+        token = match.group(0).lower().rstrip(".-")
+        # An ellipsis immediately before a word is punctuation, not a dot-prefixed term.
+        if token.startswith(".") and match.start() > 0 and text[match.start() - 1] == ".":
+            token = token.lstrip(".")
+        if token:
+            tokens.append(token)
+    return tokens
 
 
 class BaseNLPModel(ABC):

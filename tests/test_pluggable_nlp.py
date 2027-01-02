@@ -237,6 +237,48 @@ class TestPluggableNLPArchitecture(unittest.TestCase):
             self.assertIn("Your Resume Analysis", html)
             self.assertIn("Python", html)
 
+    def test_technical_tokenization_preserves_language_symbols(self):
+        """C++, C#, C, and .NET must stay distinct instead of collapsing to 'c' or 'net'."""
+        tfidf = TFIDFModel()
+        fallback = FallbackNLPModel()
+
+        sample = "Skills: C++, (C#), C, .NET, Node.js, ...Python, foo...bar."
+        expected_unigrams = ["skills", "c++", "c#", "c", ".net", "node.js", "python", "foo", "bar"]
+        self.assertEqual(fallback._tokenize(sample), expected_unigrams)
+        self.assertEqual(tfidf._tokenize(sample)[: len(expected_unigrams)], expected_unigrams)
+
+        for model in (tfidf, fallback):
+            self.assertEqual(model.compute_similarity("C++", "C#"), 0.0)
+            self.assertEqual(model.compute_similarity("C++", "C"), 0.0)
+            self.assertEqual(model.compute_similarity("C#", "C"), 0.0)
+            self.assertEqual(model.compute_similarity(".NET", "NET"), 0.0)
+            self.assertAlmostEqual(model.compute_similarity("C++", "c++."), 1.0, places=3)
+
+    def test_embeddings_are_deterministic_across_pythonhashseed(self):
+        """Feature-hashed embeddings must stay identical across PYTHONHASHSEED values."""
+        import json
+        import os
+        import subprocess
+        import sys
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        script = (
+            "import json; "
+            "from analyzer.nlp.tfidf_model import TFIDFModel; "
+            "from analyzer.nlp.fallback_model import FallbackNLPModel; "
+            "t = TFIDFModel().generate_embedding('Python C++ .NET ML').tolist(); "
+            "f = FallbackNLPModel().generate_embedding('Python C++ .NET ML').tolist(); "
+            "print(json.dumps({'tfidf': t, 'fallback': f}))"
+        )
+        outputs = []
+        for seed in ("1", "42"):
+            env = dict(os.environ, PYTHONHASHSEED=seed, PYTHONPATH=repo_root)
+            raw = subprocess.check_output([sys.executable, "-c", script], env=env, text=True)
+            outputs.append(json.loads(raw))
+
+        self.assertEqual(outputs[0]["tfidf"], outputs[1]["tfidf"])
+        self.assertEqual(outputs[0]["fallback"], outputs[1]["fallback"])
+
 
 if __name__ == "__main__":
     unittest.main()

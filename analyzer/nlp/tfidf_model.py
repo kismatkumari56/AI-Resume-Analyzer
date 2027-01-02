@@ -5,12 +5,11 @@ without requiring deep learning frameworks like PyTorch or Transformers.
 """
 
 import math
-import re
 from collections import Counter
 from typing import Dict, List, Optional
 import numpy as np
 
-from analyzer.nlp.base import BaseNLPModel
+from analyzer.nlp.base import BaseNLPModel, stable_hash, tokenize_technical_text
 
 
 class TFIDFModel(BaseNLPModel):
@@ -31,7 +30,7 @@ class TFIDFModel(BaseNLPModel):
 
     def _tokenize(self, text: str) -> List[str]:
         """Extract lowercase word unigrams and bigrams for context-aware matching."""
-        words = [w.lower() for w in re.findall(r"\b[a-zA-Z0-9_+#.-]+\b", text) if w.strip()]
+        words = tokenize_technical_text(text)
         if not words:
             return []
 
@@ -66,8 +65,8 @@ class TFIDFModel(BaseNLPModel):
         vector = np.zeros(self._vector_dim, dtype=np.float32)
 
         for token, weight in weights.items():
-            idx = abs(hash(token)) % self._vector_dim
-            sign = 1.0 if (abs(hash(token + "_sign")) % 2 == 0) else -1.0
+            idx = stable_hash(token) % self._vector_dim
+            sign = 1.0 if (stable_hash(token + "_sign") % 2 == 0) else -1.0
             vector[idx] += sign * weight
 
         norm = np.linalg.norm(vector)
